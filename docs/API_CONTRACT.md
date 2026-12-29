@@ -1,6 +1,6 @@
 # SAC Order & Pickup: API Contract
 
-Status: DRAFT v0.1. Pending review and sign-off by Priyanka (frontend) and Nehal (backend).
+Status: FINAL v1.0. Decided and approved by Nehal (Developer 2, backend owner). Changes after this point follow the change process in section 5.
 Scope: foundation, authentication, and product catalogue endpoints only.
 
 Changes to this file must be agreed by both developers before the frontend or backend depends on them.
