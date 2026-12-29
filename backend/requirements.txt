@@ -4,6 +4,7 @@ sqlalchemy~=2.1
 alembic~=1.20
 psycopg[binary]~=3.3
 pydantic~=2.14
+pydantic-settings~=2.16
 python-multipart~=0.0
 argon2-cffi~=25.1
 razorpay~=2.0
