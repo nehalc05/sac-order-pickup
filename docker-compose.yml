@@ -1,1 +1,15 @@
-# PostgreSQL service will be added during backend setup.
+services:
+  db:
+    image: postgres:16
+    container_name: sac-postgres
+    environment:
+      POSTGRES_USER: sac_user
+      POSTGRES_PASSWORD: sac_local_password
+      POSTGRES_DB: sac_db
+    ports:
+      - "5432:5432"
+    volumes:
+      - sac_pgdata:/var/lib/postgresql/data
+
+volumes:
+  sac_pgdata:
