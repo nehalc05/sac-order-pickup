@@ -14,6 +14,9 @@ class Settings(BaseSettings):
     )
 
     app_env: str = "development"
+    razorpay_key_id: str = ""
+    razorpay_key_secret: str = ""
+    razorpay_webhook_secret: str = ""
     database_url: str
 
 

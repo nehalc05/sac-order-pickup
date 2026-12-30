@@ -1,3 +1,4 @@
+import json
 from datetime import datetime, timezone
 from decimal import Decimal
 
@@ -6,7 +7,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
-from app import printing
+from app import printing, services
 from app.auth import (
     create_session,
     csrf_matches,
@@ -20,7 +21,7 @@ from app.auth import (
 from app.cart import build_cart, check_stock
 from app.config import get_settings
 from app.db import get_db
-from app.models import CartItem, Category, PrintJob, Product, User, UserSession
+from app.models import CartItem, Category, Order, OrderItem, PrintJob, Product, User, UserSession
 from app.schemas import (
     AuthResponse,
     CartAddRequest,
@@ -33,7 +34,9 @@ from app.schemas import (
     ProductList,
     RegisterRequest,
     UserOut,
+    VerifyRequest,
 )
+from app.services import money, to_paise
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -380,6 +383,10 @@ def delete_print_job(
     )
     if job is None:
         return error_response(404, "NOT_FOUND", "Print job not found.")
+    if job.order_id is not None:
+        active = db.get(Order, job.order_id)
+        if active is not None and active.status in ("pending_payment", "paid"):
+            return error_response(409, "CONFLICT", "This print job is part of an active order.")
     path = printing.UPLOAD_DIR / job.stored_name
     db.delete(job)
     db.commit()
@@ -400,3 +407,142 @@ def download_print_file(
     if not path.is_file():
         return error_response(404, "NOT_FOUND", "File not found.")
     return FileResponse(path, media_type="application/pdf", filename=job.original_filename)
+
+
+checkout_router = APIRouter(prefix="/api/checkout", tags=["checkout"])
+payments_router = APIRouter(prefix="/api/payments", tags=["payments"])
+orders_router = APIRouter(prefix="/api/orders", tags=["orders"])
+
+
+def order_out(db: Session, order: Order) -> dict:
+    items = db.query(OrderItem).filter(OrderItem.order_id == order.id).order_by(OrderItem.id).all()
+    jobs = db.query(PrintJob).filter(PrintJob.order_id == order.id).order_by(PrintJob.id).all()
+    show_hold = order.status == "pending_payment" and order.reserved_until is not None
+    return {
+        "id": order.id,
+        "status": order.status,
+        "items": [
+            {
+                "product_id": i.product_id,
+                "name": i.name,
+                "unit_price": money(i.unit_price),
+                "quantity": i.quantity,
+                "line_total": money(i.line_total),
+            }
+            for i in items
+        ],
+        "print_jobs": [
+            {
+                "id": j.id,
+                "original_filename": j.original_filename,
+                "copies": j.copies,
+                "colour": j.colour,
+                "charge": money(j.charge),
+            }
+            for j in jobs
+        ],
+        "total": money(order.total),
+        "reserved_until": order.reserved_until.isoformat() if show_hold else None,
+        "pickup_estimate": None,
+        "created_at": order.created_at.isoformat(),
+    }
+
+
+@checkout_router.post("", status_code=201)
+def checkout(session: UserSession = Depends(require_csrf), db: Session = Depends(get_db)):
+    now = datetime.now(timezone.utc)
+    try:
+        order = services.build_checkout(db, session.user_id, now)
+        db.commit()
+    except services.CheckoutError as exc:
+        db.rollback()
+        return error_response(409, "CONFLICT", exc.message, exc.details)
+    except services.PaymentProviderError:
+        db.rollback()
+        return error_response(500, "INTERNAL_ERROR", "Something went wrong. Please try again.")
+    key_id = services.razorpay_credentials()[0]
+    return {
+        "order": {
+            "id": order.id,
+            "status": order.status,
+            "total": money(order.total),
+            "reserved_until": order.reserved_until.isoformat(),
+        },
+        "payment": {
+            "razorpay_order_id": order.razorpay_order_id,
+            "currency": "INR",
+            "key_id": key_id,
+        },
+    }
+
+
+@payments_router.post("/verify")
+def verify_payment(
+    body: VerifyRequest,
+    session: UserSession = Depends(require_csrf),
+    db: Session = Depends(get_db),
+):
+    order = (
+        db.query(Order)
+        .filter(Order.razorpay_order_id == body.razorpay_order_id, Order.user_id == session.user_id)
+        .one_or_none()
+    )
+    if order is None:
+        return error_response(404, "NOT_FOUND", "Order not found.")
+    if order.status != "paid":
+        if not services.verify_payment_signature(
+            body.razorpay_order_id, body.razorpay_payment_id, body.razorpay_signature
+        ):
+            return error_response(400, "BAD_REQUEST", "Payment could not be verified.")
+        services.confirm_payment(
+            db, order, body.razorpay_payment_id, to_paise(order.total), datetime.now(timezone.utc)
+        )
+    db.refresh(order)
+    return {"order": {"id": order.id, "status": order.status, "total": money(order.total)}}
+
+
+@payments_router.post("/webhook")
+async def razorpay_webhook(request: Request, db: Session = Depends(get_db)):
+    raw = await request.body()
+    if not services.verify_webhook_signature(raw, request.headers.get("X-Razorpay-Signature")):
+        return error_response(400, "BAD_REQUEST", "Invalid signature.")
+    try:
+        event = json.loads(raw)
+    except ValueError:
+        return error_response(400, "BAD_REQUEST", "Malformed payload.")
+
+    now = datetime.now(timezone.utc)
+    kind = event.get("event")
+    entity = (event.get("payload") or {}).get("payment", {}).get("entity") or {}
+    rp_order_id = entity.get("order_id")
+    order = (
+        db.query(Order).filter(Order.razorpay_order_id == rp_order_id).one_or_none()
+        if rp_order_id else None
+    )
+
+    if order is not None and kind == "payment.captured":
+        services.confirm_payment(db, order, entity["id"], int(entity["amount"]), now)
+    elif order is not None and kind == "payment.failed":
+        services.fail_order(db, order, now)
+    return {"status": "ok"}
+
+
+@orders_router.get("/current")
+def current_order(session: UserSession = Depends(current_session), db: Session = Depends(get_db)):
+    order = (
+        db.query(Order)
+        .filter(Order.user_id == session.user_id, Order.status.notin_(["collected", "cancelled"]))
+        .order_by(Order.id.desc())
+        .first()
+    )
+    if order is None:
+        return error_response(404, "NOT_FOUND", "No current order.")
+    return order_out(db, order)
+
+
+@orders_router.get("/{order_id}")
+def get_order(order_id: int, session: UserSession = Depends(current_session), db: Session = Depends(get_db)):
+    order = db.get(Order, order_id)
+    if order is None or order.user_id != session.user_id:
+        return error_response(404, "NOT_FOUND", "Order not found.")
+    return order_out(db, order)

@@ -75,3 +75,9 @@ class CartResponse(BaseModel):
     items: list[CartLine]
     item_count: int
     total: str
+
+
+class VerifyRequest(BaseModel):
+    razorpay_order_id: str = Field(min_length=3, max_length=64)
+    razorpay_payment_id: str = Field(min_length=3, max_length=64)
+    razorpay_signature: str = Field(min_length=10, max_length=256)
