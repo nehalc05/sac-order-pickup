@@ -285,6 +285,65 @@ Success: `200 OK`, with the full cart. If the product is not in the cart, return
 
 Stock is checked when an item is added or changed. Stock is not reserved in v0.1. Stock is deducted only when an order is paid, which is specified in a later section. A cart item can therefore become unavailable before checkout, and the checkout step must re-check stock.
 
+## 3b. Print jobs
+
+A print job is one uploaded PDF belonging to one student, with print options and a calculated charge. Print jobs are not in the cart total in v0.1. Checkout (a later section) includes them.
+
+Rates in v0.1: black and white 2.00 per page per copy; colour 5.00 per page per copy. Copies 1 to 50. Maximum file size 20 MB. Maximum 100 pages. Encrypted PDFs are rejected.
+
+Uploaded files are stored on the server under random names. They are never served as public static files.
+
+### POST /api/print-jobs
+
+Requires a valid session and the `X-CSRF-Token` header. Content type `multipart/form-data`.
+
+Fields:
+- `file`: the PDF, required.
+- `copies`: integer, 1 to 50, default 1.
+- `colour`: boolean, default false.
+
+Success: `201 Created`
+
+```json
+{
+  "id": 5,
+  "original_filename": "notes.pdf",
+  "page_count": 3,
+  "copies": 2,
+  "colour": false,
+  "unit_rate": "2.00",
+  "charge": "12.00",
+  "created_at": "2026-12-30T10:00:00+00:00"
+}
+```
+
+Errors:
+- `422 VALIDATION_ERROR` for a non-PDF, an encrypted or unreadable PDF, more than 100 pages, a file over 20 MB, or invalid `copies` or `colour`. `details` names the field, `file` for file problems.
+- `403 FORBIDDEN` for a missing or wrong CSRF header.
+
+### GET /api/print-jobs
+
+Returns the logged-in student's print jobs only.
+
+Success: `200 OK`
+
+```json
+{
+  "items": [ { "id": 5, "original_filename": "notes.pdf", "page_count": 3, "copies": 2, "colour": false, "unit_rate": "2.00", "charge": "12.00", "created_at": "..." } ],
+  "total": "12.00"
+}
+```
+
+`total` is the sum of `charge` values.
+
+### DELETE /api/print-jobs/{id}
+
+Requires the CSRF header. Deletes the student's own job and its stored file. Returns `200 OK` with the updated list in the same shape as `GET`. Returns `404 NOT_FOUND` if the job does not exist or belongs to another student.
+
+### GET /api/print-jobs/{id}/file
+
+Operator only. Returns the PDF bytes with `application/pdf`. A student receives `403 FORBIDDEN`. Not logged in receives `401 NOT_AUTHENTICATED`. Returns `404 NOT_FOUND` if the job or its file does not exist.
+
 ## 4. Not yet specified
 
 These are placeholders. Each needs its own contract section before work on it starts:

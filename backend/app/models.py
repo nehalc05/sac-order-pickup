@@ -89,3 +89,26 @@ class CartItem(Base):
     quantity: Mapped[int] = mapped_column(Integer, nullable=False)
 
     product: Mapped[Product] = relationship()
+
+
+class PrintJob(Base):
+    __tablename__ = "print_jobs"
+    __table_args__ = (
+        CheckConstraint("copies >= 1 AND copies <= 50", name="ck_print_jobs_copies"),
+        CheckConstraint("page_count >= 1", name="ck_print_jobs_pages"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    original_filename: Mapped[str] = mapped_column(String(255), nullable=False)
+    stored_name: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    page_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    copies: Mapped[int] = mapped_column(Integer, nullable=False)
+    colour: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    unit_rate: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False)
+    charge: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )

@@ -1,11 +1,12 @@
 from datetime import datetime, timezone
 from decimal import Decimal
 
-from fastapi import APIRouter, Depends, Header, Query, Request, Response
-from fastapi.responses import JSONResponse
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, Request, Response, UploadFile
+from fastapi.responses import FileResponse, JSONResponse
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
+from app import printing
 from app.auth import (
     create_session,
     csrf_matches,
@@ -19,7 +20,7 @@ from app.auth import (
 from app.cart import build_cart, check_stock
 from app.config import get_settings
 from app.db import get_db
-from app.models import CartItem, Category, Product, User, UserSession
+from app.models import CartItem, Category, PrintJob, Product, User, UserSession
 from app.schemas import (
     AuthResponse,
     CartAddRequest,
@@ -284,3 +285,118 @@ def remove_item(
     db.delete(row)
     db.commit()
     return build_cart(db, session.user_id)
+
+
+printing_router = APIRouter(prefix="/api/print-jobs", tags=["printing"])
+
+
+def _job_out(j: PrintJob) -> dict:
+    return {
+        "id": j.id,
+        "original_filename": j.original_filename,
+        "page_count": j.page_count,
+        "copies": j.copies,
+        "colour": j.colour,
+        "unit_rate": f"{j.unit_rate:.2f}",
+        "charge": f"{j.charge:.2f}",
+        "created_at": j.created_at.isoformat(),
+    }
+
+
+def _jobs_response(db: Session, user_id: int) -> dict:
+    jobs = db.query(PrintJob).filter(PrintJob.user_id == user_id).order_by(PrintJob.id).all()
+    total = sum((j.charge for j in jobs), Decimal("0.00"))
+    return {"items": [_job_out(j) for j in jobs], "total": f"{total:.2f}"}
+
+
+def require_operator(
+    session: UserSession = Depends(current_session),
+    db: Session = Depends(get_db),
+) -> User:
+    user = db.get(User, session.user_id)
+    if user is None or user.role != "operator":
+        raise HTTPException(status_code=403, detail="operator only")
+    return user
+
+
+@printing_router.post("", status_code=201)
+def upload_print_job(
+    file: UploadFile = File(...),
+    copies: int = Form(default=1, ge=printing.MIN_COPIES, le=printing.MAX_COPIES),
+    colour: bool = Form(default=False),
+    session: UserSession = Depends(require_csrf),
+    db: Session = Depends(get_db),
+):
+    data = file.file.read(printing.MAX_BYTES + 1)
+    try:
+        pages = printing.validate_pdf(data)
+    except printing.PrintingValidationError as exc:
+        return error_response(
+            422, "VALIDATION_ERROR", str(exc), [{"field": "file", "message": str(exc)}]
+        )
+
+    rate, charge = printing.calculate_charge(pages, copies, colour)
+    stored = printing.new_stored_name()
+    printing.UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    path = printing.UPLOAD_DIR / stored
+    path.write_bytes(data)
+
+    job = PrintJob(
+        user_id=session.user_id,
+        original_filename=printing.safe_original_name(file.filename),
+        stored_name=stored,
+        page_count=pages,
+        copies=copies,
+        colour=colour,
+        unit_rate=rate,
+        charge=charge,
+    )
+    try:
+        db.add(job)
+        db.commit()
+    except Exception:
+        db.rollback()
+        path.unlink(missing_ok=True)
+        raise
+    db.refresh(job)
+    return _job_out(job)
+
+
+@printing_router.get("")
+def list_print_jobs(session: UserSession = Depends(current_session), db: Session = Depends(get_db)):
+    return _jobs_response(db, session.user_id)
+
+
+@printing_router.delete("/{job_id}")
+def delete_print_job(
+    job_id: int,
+    session: UserSession = Depends(require_csrf),
+    db: Session = Depends(get_db),
+):
+    job = (
+        db.query(PrintJob)
+        .filter(PrintJob.id == job_id, PrintJob.user_id == session.user_id)
+        .one_or_none()
+    )
+    if job is None:
+        return error_response(404, "NOT_FOUND", "Print job not found.")
+    path = printing.UPLOAD_DIR / job.stored_name
+    db.delete(job)
+    db.commit()
+    path.unlink(missing_ok=True)
+    return _jobs_response(db, session.user_id)
+
+
+@printing_router.get("/{job_id}/file")
+def download_print_file(
+    job_id: int,
+    _operator: User = Depends(require_operator),
+    db: Session = Depends(get_db),
+):
+    job = db.get(PrintJob, job_id)
+    if job is None:
+        return error_response(404, "NOT_FOUND", "Print job not found.")
+    path = printing.UPLOAD_DIR / job.stored_name
+    if not path.is_file():
+        return error_response(404, "NOT_FOUND", "File not found.")
+    return FileResponse(path, media_type="application/pdf", filename=job.original_filename)
