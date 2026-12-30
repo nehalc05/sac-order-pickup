@@ -1,6 +1,6 @@
 # SAC Order & Pickup: API Contract
 
-Status: FINAL v1.0. Decided and approved by Nehal (Developer 2, backend owner). Changes after this point follow the change process in section 5.
+Status: FINAL v1.1. Decided and approved by Nehal (Developer 2, backend owner). Changes after this point follow the change process in section 5.
 Scope: foundation, authentication, and product catalogue endpoints only.
 
 Changes to this file must be agreed by both developers before the frontend or backend depends on them.
@@ -344,14 +344,181 @@ Requires the CSRF header. Deletes the student's own job and its stored file. Ret
 
 Operator only. Returns the PDF bytes with `application/pdf`. A student receives `403 FORBIDDEN`. Not logged in receives `401 NOT_AUTHENTICATED`. Returns `404 NOT_FOUND` if the job or its file does not exist.
 
+## 3c. Checkout, payments, and orders
+
+Checkout combines the student's cart and print jobs into one order. The backend calculates every amount, re-checks stock, creates the Razorpay order, and verifies payment. The frontend's totals are a preview only.
+
+All amounts in this API are rupees as two-decimal strings, such as `"126.00"`. The backend converts to paise only when it creates the Razorpay order, and paise never appear in any response. Razorpay Checkout receives the `order_id` and reads the amount from the order the backend created, so the browser never sends or chooses an amount.
+
+### Rules
+
+- Checkout needs at least one cart item or one print job. Otherwise it returns `409 CONFLICT`.
+- A new checkout cancels the student's previous `pending_payment` order, if one exists. Only one order per student can be pending.
+- A print job linked to an order in state `pending_payment` or `paid` cannot be deleted. Deleting it returns `409 CONFLICT`.
+- The cart is emptied only when the order becomes `paid`. A failed or cancelled order leaves the cart unchanged.
+- Stock is deducted only when the order becomes `paid`, in one database transaction with row locks on the affected products.
+- Payment is confirmed only by a valid Razorpay signature, checked on the backend. A success callback in the browser is never proof of payment.
+
+### Order states
+
+`pending_payment`, `payment_failed`, `cancelled`, `paid`, `refund_required`, `preparing`, `ready`, `collected`.
+
+Allowed transitions:
+- `pending_payment` to `paid`: a valid verification request, or a `payment.captured` webhook with a matching amount.
+- `pending_payment` to `payment_failed`: a `payment.failed` webhook for this order.
+- `pending_payment` to `cancelled`: a newer checkout by the same student.
+- `paid` to `refund_required`: the payment was captured, but at least one product no longer has enough stock. No stock is deducted for this order. An operator resolves it manually.
+- `paid` to `preparing` to `ready` to `collected`: operator transitions, specified in section 6 when it is written.
+
+Any other transition is rejected with `409 CONFLICT`.
+
+### POST /api/checkout
+
+Requires a valid session and the `X-CSRF-Token` header.
+
+Request body: `{}`. The backend reads the cart and print jobs itself. The client never sends prices or totals.
+
+Success: `201 Created`
+
+```json
+{
+  "order": {
+    "id": 9,
+    "status": "pending_payment",
+    "total": "126.00"
+  },
+  "payment": {
+    "razorpay_order_id": "order_NXXXXXXXXXXXX",
+    "currency": "INR",
+    "key_id": "rzp_test_XXXXXXXXXXXX"
+  }
+}
+```
+
+- `total` is the sum of the cart line totals and the `charge` of every print job linked to the order.
+- `key_id` is the public Razorpay key ID. The key secret is never returned.
+- The order, its item snapshot, and its print-job links are saved in one transaction together with the Razorpay order. If the Razorpay call fails, nothing is saved.
+
+Errors:
+- `409 CONFLICT` with `"Your cart is empty."` when there is nothing to pay for.
+- `409 CONFLICT` with `"Only N in stock."` when a cart item no longer has enough stock. Stock is re-checked here and again when the order is paid.
+- `409 CONFLICT` with `"<product name> is no longer available."` when a cart product was deactivated.
+- `500 INTERNAL_ERROR` with a generic message when Razorpay cannot be reached. No details are exposed.
+
+### POST /api/payments/verify
+
+Called by the frontend after the Razorpay Checkout success callback. Requires a valid session and the `X-CSRF-Token` header.
+
+Request:
+
+```json
+{
+  "razorpay_order_id": "order_NXXXXXXXXXXXX",
+  "razorpay_payment_id": "pay_XXXXXXXXXXXX",
+  "razorpay_signature": "hex-string"
+}
+```
+
+The backend computes HMAC-SHA256 of `razorpay_order_id|razorpay_payment_id` using the key secret, and compares it with `razorpay_signature` in constant time.
+
+Success: `200 OK`
+
+```json
+{
+  "order": { "id": 9, "status": "paid", "total": "126.00" }
+}
+```
+
+- If the order is already `paid`, return `200 OK` with the same body. Nothing changes a second time.
+- A valid signature moves the order to `paid` through the same path as the webhook, so whichever arrives first wins and the other changes nothing.
+
+Errors:
+- `400 BAD_REQUEST` with `"Payment could not be verified."` for a wrong signature. The order is not changed.
+- `404 NOT_FOUND` when the `razorpay_order_id` does not belong to this student.
+- `422 VALIDATION_ERROR` for missing fields.
+
+### POST /api/payments/webhook
+
+Called by Razorpay's servers. It has no session cookie and no CSRF header. It is a public URL.
+
+The header `X-Razorpay-Signature` must equal the HMAC-SHA256 of the raw request body, computed with the webhook secret. The check must use the raw body bytes, before any JSON parsing.
+
+- Missing or wrong signature: `400 BAD_REQUEST`. No data changes.
+- Valid signature: always return `200 OK`, including for events that are ignored, so Razorpay does not retry endlessly.
+
+Handled events:
+- `payment.captured`: find the order by `razorpay_order_id`. If the captured amount does not equal the order's total, do not mark the order paid. Record the event for the operator to review. Otherwise, mark the order `paid` through the same path as verification.
+- `payment.failed`: if the order is `pending_payment`, move it to `payment_failed`.
+- Any other event: acknowledge with `200 OK` and do nothing.
+
+Idempotency: each Razorpay payment ID is stored once. A repeated event for a payment that is already recorded changes nothing.
+
+### Stock deduction on payment
+
+When an order becomes `paid`, inside one database transaction:
+1. Lock the affected product rows.
+2. Check that every item has enough stock.
+3. If yes, deduct the stock, record an inventory transaction for each product with the order ID, empty the student's cart, and set the status to `paid`.
+4. If not, deduct nothing, set the status to `refund_required`, and keep the payment record for the operator.
+
+### GET /api/orders/current
+
+Requires a valid session. Returns the student's most recent order that is not `collected` or `cancelled`.
+
+Success: `200 OK`, in the same shape as `GET /api/orders/{id}` below.
+
+Returns `404 NOT_FOUND` when there is no such order.
+
+There is no order history list in the MVP.
+
+### GET /api/orders/{id}
+
+Requires a valid session. A student can read only their own orders.
+
+Success: `200 OK`
+
+```json
+{
+  "id": 9,
+  "status": "paid",
+  "items": [
+    {
+      "product_id": 12,
+      "name": "A4 Notebook",
+      "unit_price": "55.00",
+      "quantity": 2,
+      "line_total": "110.00"
+    }
+  ],
+  "print_jobs": [
+    {
+      "id": 5,
+      "original_filename": "notes.pdf",
+      "copies": 2,
+      "colour": false,
+      "charge": "16.00"
+    }
+  ],
+  "total": "126.00",
+  "pickup_estimate": null,
+  "created_at": "2026-12-30T10:00:00+00:00"
+}
+```
+
+- `pickup_estimate` is `null` until the operator sets it, which is specified in section 6.
+- Returns `404 NOT_FOUND` if the order does not exist or belongs to another student.
+
+### Frontend behaviour
+
+- After the Razorpay success callback, show "Processing payment", call `POST /api/payments/verify`, then read `GET /api/orders/{id}`. Show "Paid" only when the backend reports `paid`.
+- If the backend still reports `pending_payment` after verification, wait briefly and read the order again. Do not retry verification with the same payment ID.
+- On `payment_failed`, show a clear message and let the student start checkout again.
+- On `refund_required`, tell the student the shop will contact them. Do not show a generic error.
+
 ## 4. Not yet specified
 
 These are placeholders. Each needs its own contract section before work on it starts:
 
-- Printing: PDF upload, print options, and charge calculation.
-- Checkout and Razorpay order creation.
-- Payment verification and webhooks.
-- Student current-order status and pickup information.
 - Operator order queue and status transitions.
 - Inventory adjustments and counter sales.
 - Sales summaries.
