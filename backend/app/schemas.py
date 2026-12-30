@@ -50,3 +50,28 @@ class ProductList(BaseModel):
     page: int
     page_size: int
     total: int
+
+
+class CartAddRequest(BaseModel):
+    product_id: int
+    quantity: int = Field(ge=1, le=99)
+
+
+class CartQuantityRequest(BaseModel):
+    quantity: int = Field(ge=0, le=99)
+
+
+class CartLine(BaseModel):
+    product_id: int
+    name: str
+    unit_price: str
+    quantity: int
+    line_total: str
+    stock_quantity: int
+    is_available: bool
+
+
+class CartResponse(BaseModel):
+    items: list[CartLine]
+    item_count: int
+    total: str

@@ -206,11 +206,89 @@ Errors: `404 NOT_FOUND` if the product does not exist or is deactivated.
 
 Create, update, price change, and deactivate endpoints will be specified in v0.2, after the student catalogue works end to end.
 
+## 3a. Cart
+
+The cart belongs to the logged-in student. Each student has one cart. The backend calculates every total. The frontend's totals are a preview only.
+
+All cart endpoints require a valid session cookie. Cart endpoints that change data (POST, PATCH, DELETE) also require the `X-CSRF-Token` header. Unauthenticated requests return `401 NOT_AUTHENTICATED`. A missing or wrong CSRF header returns `403 FORBIDDEN`.
+
+### GET /api/cart
+
+Success: `200 OK`
+
+```json
+{
+  "items": [
+    {
+      "product_id": 12,
+      "name": "A4 Notebook",
+      "unit_price": "55.00",
+      "quantity": 2,
+      "line_total": "110.00",
+      "stock_quantity": 24,
+      "is_available": true
+    }
+  ],
+  "item_count": 2,
+  "total": "110.00"
+}
+```
+
+- `item_count` is the sum of quantities.
+- `total` is the sum of `line_total` values. There is no tax or delivery charge in v0.1.
+- An empty cart returns `"items": []`, `"item_count": 0`, and `"total": "0.00"`.
+
+### POST /api/cart/items
+
+Adds a product, or increases the quantity if the product is already in the cart.
+
+Request:
+
+```json
+{ "product_id": 12, "quantity": 1 }
+```
+
+- `product_id`: integer, required.
+- `quantity`: integer, 1 to 99, required.
+
+Success: `200 OK`, with the full cart in the same shape as `GET /api/cart`.
+
+Errors:
+- `404 NOT_FOUND` if the product does not exist or is inactive.
+- `409 CONFLICT` if the resulting quantity would be more than `stock_quantity`. Message: `Only N in stock.`
+- `422 VALIDATION_ERROR` for invalid fields.
+
+### PATCH /api/cart/items/{product_id}
+
+Sets the quantity of a product already in the cart.
+
+Request:
+
+```json
+{ "quantity": 3 }
+```
+
+- `quantity`: integer, 0 to 99. A value of 0 removes the item.
+
+Success: `200 OK`, with the full cart.
+
+Errors:
+- `404 NOT_FOUND` if the product is not in this student's cart.
+- `409 CONFLICT` if the quantity is more than `stock_quantity`.
+- `422 VALIDATION_ERROR` for invalid fields.
+
+### DELETE /api/cart/items/{product_id}
+
+Success: `200 OK`, with the full cart. If the product is not in the cart, return `404 NOT_FOUND`.
+
+### Stock rule
+
+Stock is checked when an item is added or changed. Stock is not reserved in v0.1. Stock is deducted only when an order is paid, which is specified in a later section. A cart item can therefore become unavailable before checkout, and the checkout step must re-check stock.
+
 ## 4. Not yet specified
 
 These are placeholders. Each needs its own contract section before work on it starts:
 
-- Cart and server-side totals.
 - Printing: PDF upload, print options, and charge calculation.
 - Checkout and Razorpay order creation.
 - Payment verification and webhooks.

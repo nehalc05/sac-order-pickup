@@ -16,11 +16,15 @@ from app.auth import (
     require_csrf,
     verify_password,
 )
+from app.cart import build_cart, check_stock
 from app.config import get_settings
 from app.db import get_db
-from app.models import Category, Product, User, UserSession
+from app.models import CartItem, Category, Product, User, UserSession
 from app.schemas import (
     AuthResponse,
+    CartAddRequest,
+    CartQuantityRequest,
+    CartResponse,
     CategoryRef,
     LoginRequest,
     ProductDetail,
@@ -189,3 +193,94 @@ def get_product(product_id: int, db: Session = Depends(get_db)):
         return error_response(404, "NOT_FOUND", "Product not found.")
     item = _to_item(p)
     return ProductDetail(**item.model_dump(), description=p.description)
+
+
+cart_router = APIRouter(prefix="/api/cart", tags=["cart"])
+
+
+@cart_router.get("", response_model=CartResponse)
+def get_cart(session: UserSession = Depends(current_session), db: Session = Depends(get_db)):
+    return build_cart(db, session.user_id)
+
+
+@cart_router.post("/items", response_model=CartResponse)
+def add_item(
+    body: CartAddRequest,
+    session: UserSession = Depends(require_csrf),
+    db: Session = Depends(get_db),
+):
+    product = db.get(Product, body.product_id)
+    if product is None or not product.is_active:
+        return error_response(404, "NOT_FOUND", "Product not found.")
+
+    row = (
+        db.query(CartItem)
+        .filter(CartItem.user_id == session.user_id, CartItem.product_id == product.id)
+        .one_or_none()
+    )
+    new_quantity = body.quantity + (row.quantity if row else 0)
+
+    try:
+        check_stock(product, new_quantity)
+    except LookupError:
+        return error_response(404, "NOT_FOUND", "Product not found.")
+    except ValueError as exc:
+        return error_response(409, "CONFLICT", str(exc))
+
+    if row is None:
+        db.add(CartItem(user_id=session.user_id, product_id=product.id, quantity=new_quantity))
+    else:
+        row.quantity = new_quantity
+    db.commit()
+    return build_cart(db, session.user_id)
+
+
+@cart_router.patch("/items/{product_id}", response_model=CartResponse)
+def set_quantity(
+    product_id: int,
+    body: CartQuantityRequest,
+    session: UserSession = Depends(require_csrf),
+    db: Session = Depends(get_db),
+):
+    row = (
+        db.query(CartItem)
+        .filter(CartItem.user_id == session.user_id, CartItem.product_id == product_id)
+        .one_or_none()
+    )
+    if row is None:
+        return error_response(404, "NOT_FOUND", "Item not in cart.")
+
+    if body.quantity == 0:
+        db.delete(row)
+        db.commit()
+        return build_cart(db, session.user_id)
+
+    product = db.get(Product, product_id)
+    try:
+        check_stock(product, body.quantity)
+    except (LookupError, AttributeError):
+        return error_response(404, "NOT_FOUND", "Product not found.")
+    except ValueError as exc:
+        return error_response(409, "CONFLICT", str(exc))
+
+    row.quantity = body.quantity
+    db.commit()
+    return build_cart(db, session.user_id)
+
+
+@cart_router.delete("/items/{product_id}", response_model=CartResponse)
+def remove_item(
+    product_id: int,
+    session: UserSession = Depends(require_csrf),
+    db: Session = Depends(get_db),
+):
+    row = (
+        db.query(CartItem)
+        .filter(CartItem.user_id == session.user_id, CartItem.product_id == product_id)
+        .one_or_none()
+    )
+    if row is None:
+        return error_response(404, "NOT_FOUND", "Item not in cart.")
+    db.delete(row)
+    db.commit()
+    return build_cart(db, session.user_id)
