@@ -1,13 +1,22 @@
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, Response
+from fastapi import APIRouter, Depends, Header, Request, Response
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
-from app.auth import create_session, hash_password, verify_password
+from app.auth import (
+    create_session,
+    csrf_matches,
+    current_session,
+    delete_session,
+    get_active_session,
+    hash_password,
+    require_csrf,
+    verify_password,
+)
 from app.config import get_settings
 from app.db import get_db
-from app.models import User
+from app.models import User, UserSession
 from app.schemas import AuthResponse, LoginRequest, RegisterRequest, UserOut
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
@@ -78,3 +87,35 @@ def login(body: LoginRequest, db: Session = Depends(get_db)):
     response = JSONResponse(status_code=200, content=user_payload(user, csrf_token))
     set_session_cookie(response, raw_token)
     return response
+
+
+@router.post("/logout", status_code=204)
+def logout(
+    request: Request,
+    db: Session = Depends(get_db),
+    x_csrf_token: str | None = Header(default=None),
+):
+    raw_token = request.cookies.get(SESSION_COOKIE)
+    response = Response(status_code=204)
+    response.delete_cookie(key=SESSION_COOKIE, path="/")
+
+    if not raw_token:
+        return response
+
+    session = get_active_session(db, raw_token, datetime.now(timezone.utc))
+    if session is None:
+        return response
+
+    if not csrf_matches(session, x_csrf_token):
+        return error_response(403, "FORBIDDEN", "Missing or invalid CSRF token.")
+
+    delete_session(db, raw_token)
+    return response
+
+
+@router.get("/me")
+def me(session: UserSession = Depends(current_session), db: Session = Depends(get_db)):
+    user = db.get(User, session.user_id)
+    if user is None:
+        return error_response(401, "NOT_AUTHENTICATED", "Not logged in.")
+    return user_payload(user, session.csrf_token)

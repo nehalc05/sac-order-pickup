@@ -1,6 +1,7 @@
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.routes import router as auth_router
 
@@ -27,6 +28,17 @@ async def validation_error_handler(request: Request, exc: RequestValidationError
                 "details": details,
             }
         },
+    )
+
+
+@app.exception_handler(StarletteHTTPException)
+async def http_error_handler(request: Request, exc: StarletteHTTPException):
+    code_map = {401: "NOT_AUTHENTICATED", 403: "FORBIDDEN", 404: "NOT_FOUND"}
+    code = code_map.get(exc.status_code, "BAD_REQUEST")
+    message = "Not logged in." if exc.status_code == 401 else str(exc.detail)
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={"error": {"code": code, "message": message, "details": []}},
     )
 
 

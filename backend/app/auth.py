@@ -1,7 +1,7 @@
 import hashlib
 import hmac
 import secrets
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
@@ -85,3 +85,33 @@ def csrf_matches(session: UserSession, header_value: str | None) -> bool:
     if not header_value:
         return False
     return hmac.compare_digest(session.csrf_token, header_value)
+
+
+from fastapi import Cookie, Depends, Header, HTTPException, status
+from sqlalchemy.orm import Session as DBSession
+
+from app.db import get_db
+from app.models import User
+
+SESSION_COOKIE = "sac_session"
+
+
+def current_session(
+    sac_session: str | None = Cookie(default=None),
+    db: DBSession = Depends(get_db),
+) -> UserSession:
+    if not sac_session:
+        raise HTTPException(status_code=401, detail="not authenticated")
+    session = get_active_session(db, sac_session, datetime.now(timezone.utc))
+    if session is None:
+        raise HTTPException(status_code=401, detail="not authenticated")
+    return session
+
+
+def require_csrf(
+    session: UserSession = Depends(current_session),
+    x_csrf_token: str | None = Header(default=None),
+) -> UserSession:
+    if not csrf_matches(session, x_csrf_token):
+        raise HTTPException(status_code=403, detail="csrf check failed")
+    return session
