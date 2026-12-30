@@ -1,4 +1,7 @@
-from pydantic import BaseModel, EmailStr, Field
+from decimal import Decimal
+from typing import Annotated
+
+from pydantic import BaseModel, EmailStr, Field, field_serializer
 
 
 class RegisterRequest(BaseModel):
@@ -22,3 +25,28 @@ class UserOut(BaseModel):
 class AuthResponse(BaseModel):
     user: UserOut
     csrf_token: str
+
+
+class CategoryRef(BaseModel):
+    id: int
+    name: str
+
+
+class ProductItem(BaseModel):
+    id: int
+    name: str
+    category: CategoryRef
+    price: str
+    stock_quantity: int
+    is_available: bool
+
+
+class ProductDetail(ProductItem):
+    description: str | None
+
+
+class ProductList(BaseModel):
+    items: list[ProductItem]
+    page: int
+    page_size: int
+    total: int

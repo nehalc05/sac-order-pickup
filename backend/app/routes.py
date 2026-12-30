@@ -1,7 +1,9 @@
 from datetime import datetime, timezone
+from decimal import Decimal
 
-from fastapi import APIRouter, Depends, Header, Request, Response
+from fastapi import APIRouter, Depends, Header, Query, Request, Response
 from fastapi.responses import JSONResponse
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from app.auth import (
@@ -16,8 +18,17 @@ from app.auth import (
 )
 from app.config import get_settings
 from app.db import get_db
-from app.models import User, UserSession
-from app.schemas import AuthResponse, LoginRequest, RegisterRequest, UserOut
+from app.models import Category, Product, User, UserSession
+from app.schemas import (
+    AuthResponse,
+    CategoryRef,
+    LoginRequest,
+    ProductDetail,
+    ProductItem,
+    ProductList,
+    RegisterRequest,
+    UserOut,
+)
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -119,3 +130,62 @@ def me(session: UserSession = Depends(current_session), db: Session = Depends(ge
     if user is None:
         return error_response(401, "NOT_AUTHENTICATED", "Not logged in.")
     return user_payload(user, session.csrf_token)
+
+
+products_router = APIRouter(prefix="/api/products", tags=["products"])
+
+
+def _format_price(value: Decimal) -> str:
+    return f"{Decimal(value):.2f}"
+
+
+def _to_item(p: Product) -> ProductItem:
+    return ProductItem(
+        id=p.id,
+        name=p.name,
+        category=CategoryRef(id=p.category.id, name=p.category.name),
+        price=_format_price(p.price),
+        stock_quantity=p.stock_quantity,
+        is_available=bool(p.is_active and p.stock_quantity > 0),
+    )
+
+
+@products_router.get("", response_model=ProductList)
+def list_products(
+    category_id: int | None = Query(default=None),
+    search: str | None = Query(default=None, max_length=100),
+    in_stock: bool | None = Query(default=None),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
+    db: Session = Depends(get_db),
+):
+    q = db.query(Product).filter(Product.is_active.is_(True))
+    if category_id is not None:
+        q = q.filter(Product.category_id == category_id)
+    if search:
+        q = q.filter(Product.name.ilike(f"%{search}%"))
+    if in_stock:
+        q = q.filter(Product.stock_quantity > 0)
+
+    total = q.count()
+    rows = (
+        q.order_by(Product.name)
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+        .all()
+    )
+    return ProductList(
+        items=[_to_item(p) for p in rows],
+        page=page,
+        page_size=page_size,
+        total=total,
+    )
+
+
+@products_router.get("/{product_id}", response_model=ProductDetail)
+def get_product(product_id: int, db: Session = Depends(get_db)):
+    p = db.get(Product, product_id)
+    if p is None or not p.is_active:
+        return error_response(404, "NOT_FOUND", "Product not found.")
+    item = _to_item(p)
+    return ProductDetail(**item.model_dump(), description=p.description)

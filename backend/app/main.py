@@ -3,11 +3,13 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from app.routes import products_router
 from app.routes import router as auth_router
 
 app = FastAPI(title="SAC Order & Pickup API")
 
 app.include_router(auth_router)
+app.include_router(products_router)
 
 
 @app.exception_handler(RequestValidationError)
