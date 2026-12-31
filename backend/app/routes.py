@@ -7,7 +7,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
-from app import admin, otp, printing, services
+from app import admin, orders, otp, printing, services
 from app.auth import (
     create_session,
     csrf_matches,
@@ -30,6 +30,7 @@ from app.schemas import (
     CategoryRef,
     ChangePasswordRequest,
     LoginRequest,
+    OrderStatusRequest,
     OtpRequest,
     OtpVerifyRequest,
     ProductDetail,
@@ -507,7 +508,11 @@ def order_out(db: Session, order: Order) -> dict:
         ],
         "total": money(order.total),
         "reserved_until": order.reserved_until.isoformat() if show_hold else None,
-        "pickup_estimate": None,
+        "pickup_estimate": (
+            orders.pickup_estimate_for(order.paid_at).isoformat()
+            if order.paid_at is not None
+            else None
+        ),
         "created_at": order.created_at.isoformat(),
     }
 
@@ -610,3 +615,92 @@ def get_order(order_id: int, session: UserSession = Depends(current_session), db
     if order is None or order.user_id != session.user_id:
         return error_response(404, "NOT_FOUND", "Order not found.")
     return order_out(db, order)
+
+
+operator_orders_router = APIRouter(prefix="/api/operator/orders", tags=["operator-orders"])
+
+
+def _student_name(db: Session, order: Order) -> str:
+    user = db.get(User, order.user_id)
+    return user.full_name if user else ""
+
+
+def _has_print_jobs(db: Session, order: Order) -> bool:
+    return db.query(PrintJob).filter(PrintJob.order_id == order.id).count() > 0
+
+
+def _operator_order_out(db: Session, order: Order) -> dict:
+    data = order_out(db, order)
+    data["student"] = _student_name(db, order)
+    data["pickup_estimate"] = (
+        orders.pickup_estimate_for(order.paid_at).isoformat() if order.paid_at else None
+    )
+    for job in data["print_jobs"]:
+        job["file_url"] = f"/api/print-jobs/{job['id']}/file"
+    return data
+
+
+@operator_orders_router.get("")
+def operator_queue(
+    status: str | None = Query(default=None),
+    _operator: User = Depends(require_operator_ready),
+    db: Session = Depends(get_db),
+):
+    if status is not None and status not in orders.QUEUE_STATES:
+        return error_response(422, "VALIDATION_ERROR", "Unknown status.",
+                              [{"field": "status", "message": "Unknown status."}])
+    states = [status] if status else list(orders.QUEUE_STATES)
+    rows = (
+        db.query(Order)
+        .filter(Order.status.in_(states))
+        .order_by(Order.paid_at.asc().nulls_last(), Order.id.asc())
+        .all()
+    )
+    items = []
+    for o in rows:
+        count = sum(i.quantity for i in db.query(OrderItem).filter(OrderItem.order_id == o.id).all())
+        items.append({
+            "id": o.id,
+            "status": o.status,
+            "student": _student_name(db, o),
+            "total": money(o.total),
+            "item_count": count,
+            "has_print_jobs": _has_print_jobs(db, o),
+            "paid_at": o.paid_at.isoformat() if o.paid_at else None,
+            "pickup_estimate": orders.pickup_estimate_for(o.paid_at).isoformat() if o.paid_at else None,
+        })
+    return {"items": items}
+
+
+@operator_orders_router.get("/{order_id}")
+def operator_order_detail(
+    order_id: int,
+    _operator: User = Depends(require_operator_ready),
+    db: Session = Depends(get_db),
+):
+    order = db.get(Order, order_id)
+    if order is None:
+        return error_response(404, "NOT_FOUND", "Order not found.")
+    return _operator_order_out(db, order)
+
+
+@operator_orders_router.post("/{order_id}/status")
+def operator_change_status(
+    order_id: int,
+    body: OrderStatusRequest,
+    operator: User = Depends(require_operator_ready),
+    _csrf: UserSession = Depends(require_csrf),
+    db: Session = Depends(get_db),
+):
+    if body.status not in orders.SETTABLE_STATES and body.status != "paid":
+        return error_response(422, "VALIDATION_ERROR", "Unknown status.",
+                              [{"field": "status", "message": "Allowed: preparing, ready, collected."}])
+    order = db.get(Order, order_id)
+    if order is None:
+        return error_response(404, "NOT_FOUND", "Order not found.")
+    try:
+        orders.change_status(db, order, body.status, operator.id, datetime.now(timezone.utc))
+    except orders.TransitionError as exc:
+        return error_response(409, "CONFLICT", str(exc))
+    db.refresh(order)
+    return _operator_order_out(db, order)

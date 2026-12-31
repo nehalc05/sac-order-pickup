@@ -1,6 +1,6 @@
 # SAC Order & Pickup: API Contract
 
-Status: FINAL v2.0. Decided and approved by Nehal (Developer 2, backend owner). Changes after this point follow the change process in section 5.
+Status: FINAL v2.1. Decided and approved by Nehal (Developer 2, backend owner). Changes after this point follow the change process in section 5.
 Scope: foundation, authentication, and product catalogue endpoints only.
 
 Changes to this file must be agreed by both developers before the frontend or backend depends on them.
@@ -639,3 +639,91 @@ These are placeholders. Each needs its own contract section before work on it st
 2. The other developer reviews and approves in the PR.
 3. Merge to `main`, then both developers pull and merge `main` into their branch.
 4. Breaking changes to an existing endpoint need a version note and a heads-up before the other developer starts work on it.
+
+## 6. Orders (operator and student)
+
+Orders move through fixed states. Only the operator changes states, and every change records the operator's user ID.
+
+### States and transitions
+
+- `paid` to `preparing`: operator starts preparing.
+- `preparing` to `ready`: operator marks ready for pickup. The student is notified.
+- `ready` to `collected`: operator marks collected at the counter.
+
+Any other transition returns `409 CONFLICT`. `refund_required` is resolved by the operator outside this flow, and is shown in the queue with a flag.
+
+### Pickup estimate
+
+When an order becomes `paid`, `pickup_estimate` is set to 15 minutes after `paid_at`. The backend calculates it and shows it to the student. The operator does not set it.
+
+### Operator endpoints
+
+These require an operator session. Operators with `must_change_password` set are refused, as in section 2.
+
+#### GET /api/operator/orders
+
+Returns the queue: orders in `paid`, `preparing`, `ready`, and `refund_required`, oldest first.
+
+Query parameter `status` (optional): one of `paid`, `preparing`, `ready`, `refund_required`, to filter.
+
+Success: `200 OK`
+
+```json
+{
+  "items": [
+    {
+      "id": 9,
+      "status": "paid",
+      "student": "2021ucs1234",
+      "total": "126.00",
+      "item_count": 3,
+      "has_print_jobs": true,
+      "paid_at": "2026-12-31T10:00:00+00:00",
+      "pickup_estimate": "2026-12-31T10:15:00+00:00"
+    }
+  ]
+}
+```
+
+- `student` is the student's display name, never their full profile.
+- `item_count` is the sum of order item quantities.
+- `refund_required` orders appear with `status: "refund_required"`, so the operator can see them.
+
+#### GET /api/operator/orders/{id}
+
+Returns the full order: status, items, print jobs, total, timestamps, and `pickup_estimate`. Same shape as `GET /api/orders/{id}` in section 3c, plus `student`. Each print job includes a `file_url` that points to `GET /api/print-jobs/{id}/file`.
+
+Errors: `404 NOT_FOUND` if the order does not exist.
+
+#### POST /api/operator/orders/{id}/status
+
+Requires the `X-CSRF-Token` header.
+
+Request:
+
+```json
+{ "status": "preparing" }
+```
+
+Allowed values for `status`: `preparing`, `ready`, `collected`.
+
+Success: `200 OK`, with the updated order in the same shape as `GET /api/operator/orders/{id}`.
+
+Errors:
+- `409 CONFLICT` for a transition that is not allowed. Message: `Cannot move from <current> to <requested>.`
+- `404 NOT_FOUND` if the order does not exist.
+- `422 VALIDATION_ERROR` for a status outside the allowed values.
+
+Each change is recorded with the operator's user ID and the time.
+
+### Student status
+
+#### GET /api/orders/current
+
+Unchanged from section 3c. Includes `status` and `pickup_estimate`.
+
+Students see the status and the pickup estimate. They do not see the operator's name or any operator action.
+
+### Notifications
+
+When an order becomes `ready`, the student is notified. In this version, the app shows the status `ready` and the pickup estimate. Push and SMS notifications are not in this version.
