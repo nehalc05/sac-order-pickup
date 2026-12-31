@@ -1,5 +1,6 @@
 import io
 import os
+from datetime import datetime, timezone
 from decimal import Decimal
 
 import pytest
@@ -20,7 +21,7 @@ from app.db import Base  # noqa: E402
 from app.main import app  # noqa: E402
 from app import models  # noqa: E402,F401
 from app import printing  # noqa: E402
-from app.auth import hash_password  # noqa: E402
+from app.auth import create_session, hash_password  # noqa: E402
 from app.models import PrintJob, User  # noqa: E402
 
 test_engine = create_engine(TEST_DATABASE_URL, pool_pre_ping=True)
@@ -67,16 +68,19 @@ def make_pdf(pages: int = 1) -> bytes:
 
 def register_user(email="asha@example.com"):
     client = TestClient(app)
-    response = client.post(
-        "/api/auth/register",
-        json={
-            "full_name": "Asha Verma",
-            "email": email,
-            "password": "at-least-8-chars",
-        },
-    )
-    assert response.status_code == 201
-    return client, response.json()["csrf_token"]
+    with TestSessionLocal() as db:
+        user = User(
+            full_name="Asha Verma",
+            email=email.lower(),
+            password_hash=None,
+            role="student",
+        )
+        db.add(user)
+        db.commit()
+        db.refresh(user)
+        raw_token, csrf_token = create_session(db, user.id, datetime.now(timezone.utc))
+    client.cookies.set("sac_session", raw_token)
+    return client, csrf_token
 
 
 def upload_pdf(client, csrf, data=None, filename="notes.pdf", copies="1", colour="false"):

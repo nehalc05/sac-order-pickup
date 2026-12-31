@@ -7,7 +7,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
-from app import printing, services
+from app import admin, otp, printing, services
 from app.auth import (
     create_session,
     csrf_matches,
@@ -28,11 +28,13 @@ from app.schemas import (
     CartQuantityRequest,
     CartResponse,
     CategoryRef,
+    ChangePasswordRequest,
     LoginRequest,
+    OtpRequest,
+    OtpVerifyRequest,
     ProductDetail,
     ProductItem,
     ProductList,
-    RegisterRequest,
     UserOut,
     VerifyRequest,
 )
@@ -69,36 +71,18 @@ def user_payload(user: User, csrf_token: str) -> dict:
     ).model_dump()
 
 
-@router.post("/register", status_code=201)
-def register(body: RegisterRequest, db: Session = Depends(get_db)):
-    email = body.email.lower()
-
-    if db.query(User).filter(User.email == email).first() is not None:
-        return error_response(409, "CONFLICT", "An account with this email already exists.")
-
-    user = User(
-        full_name=body.full_name.strip(),
-        email=email,
-        password_hash=hash_password(body.password),
-        role="student",
-    )
-    db.add(user)
-    db.commit()
-    db.refresh(user)
-
-    raw_token, csrf_token = create_session(db, user.id, datetime.now(timezone.utc))
-
-    response = JSONResponse(status_code=201, content=user_payload(user, csrf_token))
-    set_session_cookie(response, raw_token)
-    return response
-
-
 @router.post("/login")
 def login(body: LoginRequest, db: Session = Depends(get_db)):
     email = body.email.lower()
     user = db.query(User).filter(User.email == email).first()
 
-    if user is None or not verify_password(user.password_hash, body.password):
+    if (
+        user is None
+        or user.role != "operator"
+        or user.is_disabled
+        or not user.password_hash
+        or not verify_password(user.password_hash, body.password)
+    ):
         return error_response(401, "NOT_AUTHENTICATED", "Incorrect email or password.")
 
     raw_token, csrf_token = create_session(db, user.id, datetime.now(timezone.utc))
@@ -137,7 +121,76 @@ def me(session: UserSession = Depends(current_session), db: Session = Depends(ge
     user = db.get(User, session.user_id)
     if user is None:
         return error_response(401, "NOT_AUTHENTICATED", "Not logged in.")
-    return user_payload(user, session.csrf_token)
+    return {
+        **user_payload(user, session.csrf_token),
+        "must_change_password": user.must_change_password,
+    }
+
+
+@router.post("/otp/request", status_code=202)
+def otp_request(body: OtpRequest, db: Session = Depends(get_db)):
+    email = body.email.strip().lower()
+    if not otp.is_allowed_email(email):
+        return error_response(422, "VALIDATION_ERROR", "Use your college email.",
+                              [{"field": "email", "message": "Use your college email."}])
+    now = datetime.now(timezone.utc)
+    code = otp.create_code(db, email, now)
+    if code is not None:
+        try:
+            otp.send_code_email(email, code)
+        except otp.OtpSendError:
+            return error_response(500, "INTERNAL_ERROR", "Something went wrong. Please try again.")
+    return {"status": "sent"}
+
+
+@router.post("/otp/verify")
+def otp_verify(body: OtpVerifyRequest, db: Session = Depends(get_db)):
+    email = body.email.strip().lower()
+    now = datetime.now(timezone.utc)
+    if not otp.is_allowed_email(email) or not otp.check_code(db, email, body.code, now):
+        return error_response(401, "NOT_AUTHENTICATED", "Invalid or expired code.")
+    user = db.query(User).filter(User.email == email).one_or_none()
+    if user is None:
+        user = User(
+            full_name=email.split("@", 1)[0],
+            email=email,
+            password_hash=None,
+            role="student",
+            must_change_password=False,
+            is_disabled=False,
+        )
+        db.add(user)
+        db.commit()
+        db.refresh(user)
+    if user.is_disabled or user.role != "student":
+        return error_response(401, "NOT_AUTHENTICATED", "Invalid or expired code.")
+    raw_token, csrf_token = create_session(db, user.id, now)
+    response = JSONResponse(status_code=200, content=user_payload(user, csrf_token))
+    set_session_cookie(response, raw_token)
+    return response
+
+
+@router.post("/change-password", status_code=204)
+def change_password(
+    body: ChangePasswordRequest,
+    session: UserSession = Depends(require_csrf),
+    db: Session = Depends(get_db),
+):
+    user = db.get(User, session.user_id)
+    if user is None or user.role != "operator" or user.is_disabled:
+        return error_response(403, "FORBIDDEN", "Operators only.")
+    if not verify_password(user.password_hash or "", body.current_password):
+        return error_response(401, "NOT_AUTHENTICATED", "Current password is incorrect.")
+    if body.new_password == body.current_password:
+        return error_response(422, "VALIDATION_ERROR", "New password must differ from the current one.",
+                              [{"field": "new_password", "message": "Must differ from the current password."}])
+    if body.new_password.lower() in admin.BLOCKLIST:
+        return error_response(422, "VALIDATION_ERROR", "That password is too common.",
+                              [{"field": "new_password", "message": "That password is too common."}])
+    user.password_hash = hash_password(body.new_password)
+    user.must_change_password = False
+    db.commit()
+    return Response(status_code=204)
 
 
 products_router = APIRouter(prefix="/api/products", tags=["products"])
@@ -312,14 +365,25 @@ def _jobs_response(db: Session, user_id: int) -> dict:
     return {"items": [_job_out(j) for j in jobs], "total": f"{total:.2f}"}
 
 
-def require_operator(
+def require_operator_ready(
     session: UserSession = Depends(current_session),
     db: Session = Depends(get_db),
 ) -> User:
     user = db.get(User, session.user_id)
-    if user is None or user.role != "operator":
+    if user is None or user.is_disabled:
+        raise HTTPException(status_code=401, detail="not authenticated")
+    if user.role == "operator" and user.must_change_password:
+        raise HTTPException(status_code=403, detail="Password change required.")
+    if user.role != "operator":
         raise HTTPException(status_code=403, detail="operator only")
     return user
+
+
+def require_operator(
+    session: UserSession = Depends(current_session),
+    db: Session = Depends(get_db),
+) -> User:
+    return require_operator_ready(session=session, db=db)
 
 
 @printing_router.post("", status_code=201)
@@ -397,7 +461,7 @@ def delete_print_job(
 @printing_router.get("/{job_id}/file")
 def download_print_file(
     job_id: int,
-    _operator: User = Depends(require_operator),
+    _operator: User = Depends(require_operator_ready),
     db: Session = Depends(get_db),
 ):
     job = db.get(PrintJob, job_id)

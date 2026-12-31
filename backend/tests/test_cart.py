@@ -1,4 +1,5 @@
 import os
+from datetime import datetime, timezone
 from decimal import Decimal
 
 import pytest
@@ -14,10 +15,11 @@ TEST_DATABASE_URL = os.environ.get(
 os.environ["DATABASE_URL"] = TEST_DATABASE_URL
 
 from app import db as app_db  # noqa: E402
+from app.auth import create_session  # noqa: E402
 from app.db import Base  # noqa: E402
 from app.main import app  # noqa: E402
 from app import models  # noqa: E402,F401
-from app.models import Category, Product  # noqa: E402
+from app.models import Category, Product, User  # noqa: E402
 
 test_engine = create_engine(TEST_DATABASE_URL, pool_pre_ping=True)
 TestSessionLocal = sessionmaker(bind=test_engine, autoflush=False, expire_on_commit=False)
@@ -77,16 +79,19 @@ def add_product(
 
 def register_user(email="asha@example.com"):
     client = TestClient(app)
-    response = client.post(
-        "/api/auth/register",
-        json={
-            "full_name": "Asha Verma",
-            "email": email,
-            "password": "at-least-8-chars",
-        },
-    )
-    assert response.status_code == 201
-    return client, response.json()["csrf_token"]
+    with TestSessionLocal() as db:
+        user = User(
+            full_name="Asha Verma",
+            email=email.lower(),
+            password_hash=None,
+            role="student",
+        )
+        db.add(user)
+        db.commit()
+        db.refresh(user)
+        raw_token, csrf_token = create_session(db, user.id, datetime.now(timezone.utc))
+    client.cookies.set("sac_session", raw_token)
+    return client, csrf_token
 
 
 def test_get_cart_without_session_returns_401():

@@ -105,6 +105,9 @@ def current_session(
     session = get_active_session(db, sac_session, datetime.now(timezone.utc))
     if session is None:
         raise HTTPException(status_code=401, detail="not authenticated")
+    user = db.get(User, session.user_id)
+    if user is None or user.is_disabled:
+        raise HTTPException(status_code=401, detail="not authenticated")
     return session
 
 
