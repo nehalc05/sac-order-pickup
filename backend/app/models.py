@@ -201,6 +201,13 @@ class InventoryTransaction(Base):
     )
     change: Mapped[int] = mapped_column(Integer, nullable=False)
     reason: Mapped[str] = mapped_column(String(50), nullable=False)
+    operator_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    counter_sale_id: Mapped[int | None] = mapped_column(
+        ForeignKey("counter_sales.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    note: Mapped[str | None] = mapped_column(String(200), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
@@ -236,3 +243,35 @@ class OrderStatusEvent(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
+
+
+class CounterSale(Base):
+    __tablename__ = "counter_sales"
+    __table_args__ = (
+        CheckConstraint("payment_method IN ('cash','upi')", name="ck_counter_sales_method"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    operator_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    payment_method: Mapped[str] = mapped_column(String(10), nullable=False)
+    total: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), index=True
+    )
+
+
+class CounterSaleItem(Base):
+    __tablename__ = "counter_sale_items"
+    __table_args__ = (CheckConstraint("quantity > 0", name="ck_counter_sale_items_quantity"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    counter_sale_id: Mapped[int] = mapped_column(
+        ForeignKey("counter_sales.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    product_id: Mapped[int] = mapped_column(ForeignKey("products.id"), nullable=False)
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    unit_price: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False)
+    quantity: Mapped[int] = mapped_column(Integer, nullable=False)
+    line_total: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False)

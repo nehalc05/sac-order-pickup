@@ -1,5 +1,5 @@
 import json
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from decimal import Decimal
 
 from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, Request, Response, UploadFile
@@ -7,7 +7,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
-from app import admin, orders, otp, printing, services
+from app import admin, inventory, orders, otp, printing, services
 from app.auth import (
     create_session,
     csrf_matches,
@@ -21,14 +21,16 @@ from app.auth import (
 from app.cart import build_cart, check_stock
 from app.config import get_settings
 from app.db import get_db
-from app.models import CartItem, Category, Order, OrderItem, PrintJob, Product, User, UserSession
+from app.models import CartItem, Category, CounterSale, CounterSaleItem, InventoryTransaction, Order, OrderItem, PrintJob, Product, User, UserSession
 from app.schemas import (
+    AdjustmentRequest,
     AuthResponse,
     CartAddRequest,
     CartQuantityRequest,
     CartResponse,
     CategoryRef,
     ChangePasswordRequest,
+    CounterSaleRequest,
     LoginRequest,
     OrderStatusRequest,
     OtpRequest,
@@ -704,3 +706,156 @@ def operator_change_status(
         return error_response(409, "CONFLICT", str(exc))
     db.refresh(order)
     return _operator_order_out(db, order)
+
+
+operator_inventory_router = APIRouter(prefix="/api/operator", tags=["operator-inventory"])
+
+
+def _sale_out(db: Session, sale: CounterSale) -> dict:
+    items = db.query(CounterSaleItem).filter(CounterSaleItem.counter_sale_id == sale.id).order_by(CounterSaleItem.id).all()
+    operator = db.get(User, sale.operator_id)
+    return {
+        "id": sale.id,
+        "payment_method": sale.payment_method,
+        "total": money(sale.total),
+        "items": [
+            {
+                "product_id": i.product_id,
+                "name": i.name,
+                "unit_price": money(i.unit_price),
+                "quantity": i.quantity,
+                "line_total": money(i.line_total),
+            }
+            for i in items
+        ],
+        "created_at": sale.created_at.isoformat(),
+        "operator": operator.email if operator else None,
+    }
+
+
+@operator_inventory_router.post("/counter-sales", status_code=201)
+def create_counter_sale(
+    body: CounterSaleRequest,
+    operator: User = Depends(require_operator_ready),
+    _csrf: UserSession = Depends(require_csrf),
+    db: Session = Depends(get_db),
+):
+    lines = [(i.product_id, i.quantity) for i in body.items]
+    try:
+        sale = inventory.record_counter_sale(
+            db, operator.id, body.payment_method, lines, datetime.now(timezone.utc)
+        )
+    except inventory.StockError as exc:
+        db.rollback()
+        if exc.details:
+            return error_response(409, "CONFLICT", exc.message, exc.details)
+        return error_response(422, "VALIDATION_ERROR", exc.message,
+                              [{"field": "payment_method", "message": exc.message}])
+    return _sale_out(db, sale)
+
+
+@operator_inventory_router.get("/counter-sales")
+def list_counter_sales(
+    date_str: str | None = Query(default=None, alias="date"),
+    _operator: User = Depends(require_operator_ready),
+    db: Session = Depends(get_db),
+):
+    now = datetime.now(timezone.utc)
+    if date_str is None:
+        day = inventory.today_in_shop_tz(now)
+    else:
+        try:
+            day = datetime.strptime(date_str, "%Y-%m-%d")
+        except ValueError:
+            return error_response(422, "VALIDATION_ERROR", "Date must be YYYY-MM-DD.",
+                                  [{"field": "date", "message": "Use YYYY-MM-DD."}])
+    start, end = inventory.shop_day_bounds(day)
+    sales = (
+        db.query(CounterSale)
+        .filter(CounterSale.created_at >= start, CounterSale.created_at < end)
+        .order_by(CounterSale.created_at.desc(), CounterSale.id.desc())
+        .all()
+    )
+    return {"items": [_sale_out(db, s) for s in sales]}
+
+
+@operator_inventory_router.post("/inventory/adjustments", status_code=201)
+def create_adjustment(
+    body: AdjustmentRequest,
+    operator: User = Depends(require_operator_ready),
+    _csrf: UserSession = Depends(require_csrf),
+    db: Session = Depends(get_db),
+):
+    try:
+        product, tx = inventory.record_adjustment(
+            db, operator.id, body.product_id, body.change, body.reason, body.note,
+            datetime.now(timezone.utc),
+        )
+    except LookupError:
+        db.rollback()
+        return error_response(404, "NOT_FOUND", "Product not found.")
+    except inventory.StockError as exc:
+        db.rollback()
+        code = 409 if "below zero" in exc.message else 422
+        scode = "CONFLICT" if code == 409 else "VALIDATION_ERROR"
+        return error_response(code, scode, exc.message)
+    return {
+        "transaction": {
+            "id": tx.id,
+            "product_id": tx.product_id,
+            "change": tx.change,
+            "reason": tx.reason,
+            "note": tx.note,
+            "created_at": tx.created_at.isoformat(),
+        },
+        "stock_quantity": product.stock_quantity,
+    }
+
+
+@operator_inventory_router.get("/inventory")
+def list_inventory(
+    _operator: User = Depends(require_operator_ready),
+    db: Session = Depends(get_db),
+):
+    products = db.query(Product).filter(Product.is_active.is_(True)).order_by(Product.name).all()
+    items = [
+        {
+            "product_id": p.id,
+            "name": p.name,
+            "stock_quantity": p.stock_quantity,
+            "low_stock": inventory.is_low_stock(p.stock_quantity),
+        }
+        for p in products
+    ]
+    return {"items": items, "low_stock_count": sum(1 for i in items if i["low_stock"])}
+
+
+@operator_inventory_router.get("/inventory/transactions")
+def list_transactions(
+    product_id: int = Query(...),
+    _operator: User = Depends(require_operator_ready),
+    db: Session = Depends(get_db),
+):
+    if db.get(Product, product_id) is None:
+        return error_response(404, "NOT_FOUND", "Product not found.")
+    rows = (
+        db.query(InventoryTransaction)
+        .filter(InventoryTransaction.product_id == product_id)
+        .order_by(InventoryTransaction.created_at.desc(), InventoryTransaction.id.desc())
+        .all()
+    )
+    return {
+        "items": [
+            {
+                "id": r.id,
+                "change": r.change,
+                "reason": r.reason,
+                "order_id": r.order_id,
+                "counter_sale_id": r.counter_sale_id,
+                "operator_id": r.operator_id,
+                "note": r.note,
+                "created_at": r.created_at.isoformat(),
+            }
+            for r in rows
+        ]
+    }

@@ -99,3 +99,20 @@ class ChangePasswordRequest(BaseModel):
 
 class OrderStatusRequest(BaseModel):
     status: str = Field(min_length=1, max_length=30)
+
+
+class CounterSaleLine(BaseModel):
+    product_id: int
+    quantity: int = Field(ge=1, le=99)
+
+
+class CounterSaleRequest(BaseModel):
+    payment_method: str = Field(min_length=1, max_length=10)
+    items: list[CounterSaleLine] = Field(min_length=1)
+
+
+class AdjustmentRequest(BaseModel):
+    product_id: int
+    change: int
+    reason: str = Field(min_length=1, max_length=30)
+    note: str | None = Field(default=None, max_length=200)

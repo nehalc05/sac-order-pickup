@@ -1,6 +1,6 @@
 # SAC Order & Pickup: API Contract
 
-Status: FINAL v2.1. Decided and approved by Nehal (Developer 2, backend owner). Changes after this point follow the change process in section 5.
+Status: FINAL v2.2. Decided and approved by Nehal (Developer 2, backend owner). Changes after this point follow the change process in section 5.
 Scope: foundation, authentication, and product catalogue endpoints only.
 
 Changes to this file must be agreed by both developers before the frontend or backend depends on them.
@@ -727,3 +727,130 @@ Students see the status and the pickup estimate. They do not see the operator's 
 ### Notifications
 
 When an order becomes `ready`, the student is notified. In this version, the app shows the status `ready` and the pickup estimate. Push and SMS notifications are not in this version.
+
+## 7. Inventory and counter sales
+
+Inventory tracks stock changes as records, not just a final number. Online orders deduct stock when paid (section 3c). Counter sales, made in person at the shop, deduct stock when recorded. Both are visible in one place.
+
+### Stock changes
+
+Every change to stock creates an inventory transaction with a reason, the product, the change amount, and who made it. Stock is never edited without a record.
+
+Reasons:
+- `order_paid`: an online order was paid (recorded by checkout, not by the operator).
+- `counter_sale`: items sold at the counter.
+- `manual_adjustment`: the operator corrects stock, for example after a stock count or damage.
+- `restock`: new stock received.
+
+### Counter sales
+
+A counter sale records items sold in person, with the payment method.
+
+Payment method: `cash` or `upi`. A UPI counter sale is recorded as the method used, not as verified payment. It is not confirmed against Razorpay, so the operator is responsible for the amount actually received.
+
+#### POST /api/operator/counter-sales
+
+Operator only. Requires `X-CSRF-Token`. Operators with `must_change_password` are refused, as in section 2.
+
+Request:
+
+```json
+{
+  "payment_method": "cash",
+  "items": [
+    { "product_id": 12, "quantity": 2 }
+  ]
+}
+```
+
+- `payment_method`: `cash` or `upi`.
+- `items`: at least one entry. `quantity` is 1 to 99.
+- The backend calculates the total from current prices. The operator never sends a price.
+
+Success: `201 Created`
+
+```json
+{
+  "id": 4,
+  "payment_method": "cash",
+  "total": "110.00",
+  "items": [
+    { "product_id": 12, "name": "A4 Notebook", "unit_price": "55.00", "quantity": 2, "line_total": "110.00" }
+  ],
+  "created_at": "2026-12-31T10:30:00+00:00",
+  "operator": "bhaiya@example.com"
+}
+```
+
+Rules:
+- Stock is checked and deducted in one transaction with row locks, as for checkout. If any item has less stock than requested, nothing is recorded and the request returns `409 CONFLICT`, with `details` listing each item and its available quantity.
+- Inactive products return `409 CONFLICT`.
+- A counter sale cannot be edited or deleted. A mistake is corrected by a manual adjustment, so the history stays complete.
+
+Errors:
+- `422 VALIDATION_ERROR` for an empty items list, an unknown payment method, or quantities outside 1 to 99.
+- `409 CONFLICT` for insufficient stock, with details.
+- `404 NOT_FOUND` for an unknown product id.
+
+#### GET /api/operator/counter-sales
+
+Operator only. Returns counter sales for today, newest first. Optional query `date` in `YYYY-MM-DD` format, in the shop's time zone, Asia/Kolkata.
+
+Success: `200 OK`, a list of counter sales in the same shape as the create response.
+
+### Manual stock adjustment
+
+#### POST /api/operator/inventory/adjustments
+
+Operator only. Requires `X-CSRF-Token`.
+
+Request:
+
+```json
+{ "product_id": 12, "change": -2, "reason": "manual_adjustment", "note": "damaged in storage" }
+```
+
+- `change`: a non-zero integer. Positive adds stock, negative removes it.
+- `reason`: `manual_adjustment` or `restock`.
+- `note`: optional text, up to 200 characters.
+
+Success: `201 Created`, with the new transaction and the product's new `stock_quantity`.
+
+Errors:
+- `409 CONFLICT` if the change would make stock negative.
+- `422 VALIDATION_ERROR` for zero change or an unknown reason.
+- `404 NOT_FOUND` for an unknown product.
+
+### Stock list and low-stock alerts
+
+#### GET /api/operator/inventory
+
+Operator only. Returns every active product with its stock, and a `low_stock` flag.
+
+Each product has `low_stock: true` when `stock_quantity` is at or below its threshold. The threshold is 5 units for every product in this version.
+
+Success: `200 OK`
+
+```json
+{
+  "items": [
+    {
+      "product_id": 12,
+      "name": "A4 Notebook",
+      "stock_quantity": 3,
+      "low_stock": true
+    }
+  ],
+  "low_stock_count": 1
+}
+```
+
+`low_stock_count` is the number of products flagged, so the dashboard can show a badge.
+
+#### GET /api/operator/inventory/transactions
+
+Operator only. Returns the stock history for one product, newest first. Requires `product_id` as a query parameter. Each entry shows the change, the reason, the order or sale it relates to (if any), the operator, and the time.
+
+### Accountability
+
+Every counter sale and every adjustment records the operator's user ID, as required in section 2.
