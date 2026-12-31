@@ -3,7 +3,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from app.routes import cart_router, checkout_router, operator_inventory_router, operator_orders_router, orders_router, payments_router, products_router
+from app.routes import cart_router, checkout_router, operator_inventory_router, operator_orders_router, operator_products_router, orders_router, payments_router, products_router
 from app.routes import printing_router
 from app.routes import router as auth_router
 
@@ -18,6 +18,7 @@ app.include_router(payments_router)
 app.include_router(orders_router)
 app.include_router(operator_orders_router)
 app.include_router(operator_inventory_router)
+app.include_router(operator_products_router)
 
 
 @app.exception_handler(RequestValidationError)

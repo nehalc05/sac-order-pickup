@@ -7,7 +7,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
-from app import admin, inventory, orders, otp, printing, services
+from app import admin, catalogue, inventory, orders, otp, printing, services
 from app.auth import (
     create_session,
     csrf_matches,
@@ -21,7 +21,7 @@ from app.auth import (
 from app.cart import build_cart, check_stock
 from app.config import get_settings
 from app.db import get_db
-from app.models import CartItem, Category, CounterSale, CounterSaleItem, InventoryTransaction, Order, OrderItem, PrintJob, Product, User, UserSession
+from app.models import CartItem, Category, CounterSale, CounterSaleItem, InventoryTransaction, Order, OrderItem, PrintJob, Product, ProductChange, User, UserSession
 from app.schemas import (
     AdjustmentRequest,
     AuthResponse,
@@ -35,9 +35,11 @@ from app.schemas import (
     OrderStatusRequest,
     OtpRequest,
     OtpVerifyRequest,
+    ProductCreate,
     ProductDetail,
     ProductItem,
     ProductList,
+    ProductUpdate,
     UserOut,
     VerifyRequest,
 )
@@ -859,3 +861,134 @@ def list_transactions(
             for r in rows
         ]
     }
+
+
+operator_products_router = APIRouter(prefix="/api/operator/products", tags=["operator-products"])
+
+
+def _product_out(db: Session, p: Product) -> dict:
+    cat = db.get(Category, p.category_id)
+    return {
+        "id": p.id,
+        "name": p.name,
+        "description": p.description,
+        "category": {"id": cat.id, "name": cat.name} if cat else None,
+        "price": catalogue.money(p.price),
+        "stock_quantity": p.stock_quantity,
+        "is_active": p.is_active,
+        "low_stock": catalogue.is_low_stock(p.stock_quantity),
+    }
+
+
+@operator_products_router.get("")
+def list_products_operator(
+    category_id: int | None = Query(default=None),
+    active: bool | None = Query(default=None),
+    search: str | None = Query(default=None, max_length=100),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
+    _operator: User = Depends(require_operator_ready),
+    db: Session = Depends(get_db),
+):
+    q = db.query(Product)
+    if category_id is not None:
+        q = q.filter(Product.category_id == category_id)
+    if active is not None:
+        q = q.filter(Product.is_active.is_(active))
+    if search:
+        q = q.filter(Product.name.ilike(f"%{search}%"))
+    total = q.count()
+    rows = q.order_by(Product.name, Product.id).offset((page - 1) * page_size).limit(page_size).all()
+    return {
+        "items": [_product_out(db, p) for p in rows],
+        "page": page,
+        "page_size": page_size,
+        "total": total,
+    }
+
+
+@operator_products_router.post("", status_code=201)
+def create_product(
+    body: ProductCreate,
+    operator: User = Depends(require_operator_ready),
+    _csrf: UserSession = Depends(require_csrf),
+    db: Session = Depends(get_db),
+):
+    if not catalogue.category_exists(db, body.category_id):
+        return error_response(404, "NOT_FOUND", "Category not found.")
+    try:
+        price = catalogue.parse_price(body.price)
+    except catalogue.CatalogueError as exc:
+        return error_response(422, "VALIDATION_ERROR", exc.message,
+                              [{"field": exc.field, "message": exc.message}])
+    product = Product(
+        name=body.name.strip(),
+        description=body.description,
+        category_id=body.category_id,
+        price=price,
+        stock_quantity=0,
+        is_active=body.is_active,
+    )
+    db.add(product)
+    db.flush()
+    catalogue.record_change(db, product.id, "edit", "", product.name, operator.id,
+                            datetime.now(timezone.utc))
+    db.commit()
+    db.refresh(product)
+    return _product_out(db, product)
+
+
+@operator_products_router.get("/{product_id}/history")
+def product_history(
+    product_id: int,
+    _operator: User = Depends(require_operator_ready),
+    db: Session = Depends(get_db),
+):
+    if db.get(Product, product_id) is None:
+        return error_response(404, "NOT_FOUND", "Product not found.")
+    rows = (
+        db.query(ProductChange)
+        .filter(ProductChange.product_id == product_id)
+        .order_by(ProductChange.created_at.desc(), ProductChange.id.desc())
+        .all()
+    )
+    items = []
+    for r in rows:
+        op = db.get(User, r.operator_id)
+        items.append({
+            "kind": r.kind,
+            "old_value": r.old_value,
+            "new_value": r.new_value,
+            "operator": op.email if op else None,
+            "created_at": r.created_at.isoformat(),
+        })
+    return {"items": items}
+
+
+@operator_products_router.patch("/{product_id}")
+def update_product(
+    product_id: int,
+    body: ProductUpdate,
+    operator: User = Depends(require_operator_ready),
+    _csrf: UserSession = Depends(require_csrf),
+    db: Session = Depends(get_db),
+):
+    if body.stock_quantity is not None:
+        return error_response(422, "VALIDATION_ERROR",
+                              "Stock is changed through inventory adjustments, not product edits.",
+                              [{"field": "stock_quantity",
+                                "message": "Use an inventory adjustment to change stock."}])
+    product = db.get(Product, product_id)
+    if product is None:
+        return error_response(404, "NOT_FOUND", "Product not found.")
+    if body.category_id is not None and not catalogue.category_exists(db, body.category_id):
+        return error_response(404, "NOT_FOUND", "Category not found.")
+    fields = body.model_dump(exclude_unset=True, exclude={"stock_quantity"})
+    try:
+        catalogue.apply_update(db, product, fields, operator.id, datetime.now(timezone.utc))
+    except catalogue.CatalogueError as exc:
+        db.rollback()
+        return error_response(422, "VALIDATION_ERROR", exc.message,
+                              [{"field": exc.field, "message": exc.message}])
+    db.refresh(product)
+    return _product_out(db, product)

@@ -116,3 +116,20 @@ class AdjustmentRequest(BaseModel):
     change: int
     reason: str = Field(min_length=1, max_length=30)
     note: str | None = Field(default=None, max_length=200)
+
+
+class ProductCreate(BaseModel):
+    name: str = Field(min_length=2, max_length=200)
+    description: str | None = Field(default=None, max_length=2000)
+    category_id: int
+    price: str = Field(min_length=1, max_length=12)
+    is_active: bool = True
+
+
+class ProductUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=2, max_length=200)
+    description: str | None = Field(default=None, max_length=2000)
+    category_id: int | None = None
+    price: str | None = Field(default=None, min_length=1, max_length=12)
+    is_active: bool | None = None
+    stock_quantity: int | None = None

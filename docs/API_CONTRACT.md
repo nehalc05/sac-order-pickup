@@ -1,6 +1,6 @@
 # SAC Order & Pickup: API Contract
 
-Status: FINAL v2.2. Decided and approved by Nehal (Developer 2, backend owner). Changes after this point follow the change process in section 5.
+Status: FINAL v2.3. Decided and approved by Nehal (Developer 2, backend owner). Changes after this point follow the change process in section 5.
 Scope: foundation, authentication, and product catalogue endpoints only.
 
 Changes to this file must be agreed by both developers before the frontend or backend depends on them.
@@ -854,3 +854,118 @@ Operator only. Returns the stock history for one product, newest first. Requires
 ### Accountability
 
 Every counter sale and every adjustment records the operator's user ID, as required in section 2.
+
+## 8. Operator product management
+
+Operators manage the catalogue. Students see only active products, as in section 3. Stock is never set here. It changes only through inventory records (section 7), so every stock change keeps its history.
+
+### Rules
+
+- Every change records the operator's user ID and time in a product change record.
+- Prices are changed by creating a new price, not by rewriting history. Past orders, counter sales, and print jobs keep the price they were charged at.
+- A price change applies to new carts, checkouts, and counter sales. Items already in a pending order keep the price shown at checkout.
+- Products are never deleted, because orders and sales point to them. A product is removed from sale by deactivating it.
+- A new product starts with zero stock. Stock is added with a `restock` adjustment (section 7).
+
+### Product fields
+
+- `name`: 2 to 200 characters.
+- `description`: optional, up to 2000 characters.
+- `category_id`: must be an existing category.
+- `price`: a two-decimal string from `"0.01"` to `"99999.99"`.
+- `is_active`: boolean.
+
+### GET /api/operator/products
+
+Operator only. Returns all products, including inactive ones, with their stock.
+
+Query parameters (optional): `category_id`, `active` (`true` or `false`), `search` (case-insensitive name match, up to 100 characters), `page` (default 1), `page_size` (default 20, maximum 100).
+
+Success: `200 OK`
+
+```json
+{
+  "items": [
+    {
+      "id": 12,
+      "name": "A4 Notebook",
+      "category": { "id": 3, "name": "Notebooks" },
+      "price": "55.00",
+      "stock_quantity": 24,
+      "is_active": true,
+      "low_stock": false
+    }
+  ],
+  "page": 1,
+  "page_size": 20,
+  "total": 1
+}
+```
+
+### POST /api/operator/products
+
+Operator only. Requires `X-CSRF-Token`.
+
+Request:
+
+```json
+{
+  "name": "A4 Notebook",
+  "description": "200-page ruled notebook.",
+  "category_id": 3,
+  "price": "55.00",
+  "is_active": true
+}
+```
+
+Success: `201 Created`, with the product in the same shape as the list.
+
+Errors:
+- `422 VALIDATION_ERROR` for invalid fields. `details` names each field.
+- `404 NOT_FOUND` if `category_id` does not exist.
+
+### PATCH /api/operator/products/{id}
+
+Operator only. Requires `X-CSRF-Token`. Sends only the fields that change. Changing `price` records a price change, and changing `is_active` records a visibility change. Changing `name`, `description`, or `category_id` records an edit.
+
+Request example:
+
+```json
+{ "price": "60.00" }
+```
+
+Success: `200 OK`, with the updated product.
+
+Errors:
+- `422 VALIDATION_ERROR` for invalid fields.
+- `404 NOT_FOUND` if the product does not exist.
+
+Rules:
+- An unchanged value is accepted and records nothing.
+- `stock_quantity` cannot be sent. A request that includes it returns `422 VALIDATION_ERROR` with a detail naming `stock_quantity`.
+
+### GET /api/operator/products/{id}/history
+
+Operator only. Returns the product's change records, newest first: the kind of change (`price`, `visibility`, or `edit`), the old and new values, the operator's email, and the time.
+
+Success: `200 OK`
+
+```json
+{
+  "items": [
+    {
+      "kind": "price",
+      "old_value": "55.00",
+      "new_value": "60.00",
+      "operator": "bhaiya@example.com",
+      "created_at": "2026-12-31T11:00:00+00:00"
+    }
+  ]
+}
+```
+
+Errors: `404 NOT_FOUND` if the product does not exist.
+
+### Student view
+
+Students see active products only, through section 3, and the price they see is the current price. Students never see the change history or the operator's identity.

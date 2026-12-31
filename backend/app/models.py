@@ -275,3 +275,24 @@ class CounterSaleItem(Base):
     unit_price: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False)
     quantity: Mapped[int] = mapped_column(Integer, nullable=False)
     line_total: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False)
+
+
+class ProductChange(Base):
+    __tablename__ = "product_changes"
+    __table_args__ = (
+        CheckConstraint("kind IN ('price','visibility','edit')", name="ck_product_changes_kind"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    product_id: Mapped[int] = mapped_column(
+        ForeignKey("products.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    kind: Mapped[str] = mapped_column(String(20), nullable=False)
+    old_value: Mapped[str] = mapped_column(String(2000), nullable=False)
+    new_value: Mapped[str] = mapped_column(String(2000), nullable=False)
+    operator_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
