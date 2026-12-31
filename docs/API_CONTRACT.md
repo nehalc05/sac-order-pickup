@@ -1,6 +1,6 @@
 # SAC Order & Pickup: API Contract
 
-Status: FINAL v1.1. Decided and approved by Nehal (Developer 2, backend owner). Changes after this point follow the change process in section 5.
+Status: FINAL v2.0. Decided and approved by Nehal (Developer 2, backend owner). Changes after this point follow the change process in section 5.
 Scope: foundation, authentication, and product catalogue endpoints only.
 
 Changes to this file must be agreed by both developers before the frontend or backend depends on them.
@@ -48,101 +48,187 @@ All error responses (4xx and 5xx) use this shape:
 | 422 | `VALIDATION_ERROR` | Input fails validation. Uses the `details` list. |
 | 500 | `INTERNAL_ERROR` | Unexpected server error. Generic message only. |
 
-### Roles
-
-- `student`: default role on registration.
-- `operator`: the shop operator (Bhaiya). Created by the backend, never through public registration.
-
 ## 2. Authentication
 
-### POST /api/auth/register
+Students log in with a one-time code (OTP) sent to their college email. Operators log in with a password. Operator accounts are created only by an admin command on the server, never through the web.
 
-Creates a student account and logs the user in. This endpoint is exempt from the CSRF header because no session exists yet.
+### Roles
+
+- `student`: logs in with OTP. Created automatically on first successful OTP login. The display name is the part of the email before the `@`, for example `2021ucs1234`.
+- `operator`: logs in with email and password. Created only by the admin command.
+- `admin`: not a web role. Admin actions run only from the server's terminal.
+
+Public registration does not exist. No endpoint can create an operator or change a role.
+
+### Cookies and sessions
+
+- Session token in an HttpOnly cookie named `sac_session`. The frontend never reads or stores it.
+- Sessions expire after 7 days of inactivity and at most 20 days after login.
+- Cookie settings: `HttpOnly`, `SameSite=Lax`, `Path=/`, and `Secure` when not in development.
+- Every state-changing request to an authenticated endpoint requires the header `X-CSRF-Token`. The value comes from `csrf_token` in the login, OTP verify, or `GET /api/auth/me` response.
+- OTP request, OTP verify, and operator login are exempt from the CSRF header because no session exists yet.
+
+### Student login with OTP
+
+Allowed domain: `mail.jiit.ac.in`. Other domains are refused with `422 VALIDATION_ERROR`.
+
+#### POST /api/auth/otp/request
 
 Request:
 
 ```json
-{
-  "full_name": "Asha Verma",
-  "email": "asha@example.com",
-  "password": "at-least-8-chars"
-}
+{ "email": "2021ucs1234@mail.jiit.ac.in" }
 ```
 
-Validation:
-- `full_name`: 2 to 100 characters.
-- `email`: valid email, stored lowercase.
-- `password`: 8 to 128 characters. Hashed with Argon2 on the backend. Never returned.
+Behaviour:
+- Lowercases the email and checks the domain.
+- Generates a 6-digit code and stores only its hash, with an expiry of 10 minutes.
+- Sends the code by email through the configured sender.
+- Limits requests: at most 3 codes per email per 15 minutes. Further requests return the same success response, so the endpoint does not reveal activity.
 
-Success: `201 Created`. Sets the `sac_session` cookie.
+Success: `202 Accepted`
+
+```json
+{ "status": "sent" }
+```
+
+The response is the same whether or not the email has an account, so the endpoint does not reveal which emails are registered.
+
+Errors:
+- `422 VALIDATION_ERROR` if the email is malformed or not on the allowed domain.
+
+#### POST /api/auth/otp/verify
+
+Request:
+
+```json
+{ "email": "2021ucs1234@mail.jiit.ac.in", "code": "482915" }
+```
+
+Behaviour:
+- Looks up the newest unused code for this email that has not expired.
+- Compares the code with the stored hash, in constant time.
+- Allows at most 5 wrong attempts per code. After that the code is invalid, and a new one must be requested.
+- On success, marks the code used, creates the student account if it is new, and starts a session.
+
+Success: `200 OK`, with `user` and `csrf_token`, and sets the `sac_session` cookie.
 
 ```json
 {
   "user": {
-    "id": 1,
-    "full_name": "Asha Verma",
-    "email": "asha@example.com",
+    "id": 3,
+    "full_name": "2021ucs1234",
+    "email": "2021ucs1234@mail.jiit.ac.in",
     "role": "student"
   },
   "csrf_token": "opaque-token-string"
 }
 ```
 
-Errors: `409 CONFLICT` if the email is already registered. `422 VALIDATION_ERROR` for invalid fields.
+Errors:
+- `401 NOT_AUTHENTICATED` with the message `Invalid or expired code.` for a wrong, expired, used, or unknown code. The same message in every case.
 
-### POST /api/auth/login
+A code can be used only once. A used code is never accepted again, even if it is still within its 10 minutes.
 
-Exempt from the CSRF header because no session exists yet.
+### Operator login with password
+
+#### POST /api/auth/login
+
+Used by operators only. Request:
+
+```json
+{ "email": "bhaiya@example.com", "password": "at-least-8-chars" }
+```
+
+Success: `200 OK`, with `user` and `csrf_token`, and sets the `sac_session` cookie.
+
+Errors:
+- `401 NOT_AUTHENTICATED` with the message `Incorrect email or password.` for a wrong password, an unknown email, a disabled account, or a student account. The same message in every case.
+
+#### POST /api/auth/change-password
+
+Requires a valid session and the `X-CSRF-Token` header. Operators only.
 
 Request:
 
 ```json
-{
-  "email": "asha@example.com",
-  "password": "at-least-8-chars"
-}
+{ "current_password": "old-password", "new_password": "new-password-here" }
 ```
 
-Success: `200 OK`. Sets the `sac_session` cookie. Response body is the same as register, including `csrf_token`.
+Rules:
+- `new_password` must be 8 to 128 characters.
+- It must not be on a short blocklist of common passwords, such as `password` or `12345678`.
+- It must differ from the current password.
 
-Errors: `401 NOT_AUTHENTICATED` for wrong email or password. Use the same message for both cases so the response does not reveal which emails are registered.
+Success: `204 No Content`. Clears `must_change_password`.
 
-### POST /api/auth/logout
+Errors:
+- `401 NOT_AUTHENTICATED` if `current_password` is wrong.
+- `422 VALIDATION_ERROR` if the new password breaks a rule. `details` names the field.
 
-Requires the `X-CSRF-Token` header when a session exists. If the session has already expired, the request still succeeds without the header.
+#### Forced change on first login
 
-Success: `204 No Content`. Invalidates the server session and clears the cookie.
+A new operator, or one whose password was reset, has `must_change_password` set. While it is set, every operator endpoint returns `403 FORBIDDEN` with the message `Password change required.`. The only endpoints allowed are `POST /api/auth/change-password`, `POST /api/auth/logout`, and `GET /api/auth/me`.
 
-### GET /api/auth/me
+### Current user
 
-Returns the logged-in user and the CSRF token for the current session.
+#### GET /api/auth/me
 
-Success: `200 OK`
+Requires a valid session. Returns `200 OK` with `user`, `csrf_token`, and `must_change_password`.
 
 ```json
 {
   "user": {
-    "id": 1,
-    "full_name": "Asha Verma",
-    "email": "asha@example.com",
+    "id": 3,
+    "full_name": "2021ucs1234",
+    "email": "2021ucs1234@mail.jiit.ac.in",
     "role": "student"
   },
-  "csrf_token": "opaque-token-string"
+  "csrf_token": "opaque-token-string",
+  "must_change_password": false
 }
 ```
 
-Errors: `401 NOT_AUTHENTICATED` when there is no valid session. The frontend uses this to decide whether to show login or the app.
+Errors: `401 NOT_AUTHENTICATED` when there is no valid session.
 
-### Permissions
+#### POST /api/auth/logout
 
-- Operator-only endpoints return `403 FORBIDDEN` for a logged-in student, and `401 NOT_AUTHENTICATED` when not logged in.
-- Students cannot access operator endpoints, and cannot read other students' data.
+Requires the `X-CSRF-Token` header when a valid session exists. If the session has already expired, the request succeeds without the header.
 
-### Cookie settings
+Success: `204 No Content`. Ends the session and clears the cookie.
 
-- `HttpOnly`, `SameSite=Lax`, `Path=/`.
-- `Secure` in production. Development may use HTTP on localhost.
-- CSRF protection: state-changing requests (POST, PUT, PATCH, DELETE) to authenticated endpoints require the header `X-CSRF-Token`. The value comes from `csrf_token` in the login, register, or `GET /api/auth/me` response. The backend validates it against the session. Register and login are exempt, as described above.
+### Admin commands
+
+Run from the backend folder on the server, never through the web.
+
+```
+python -m app.admin create-operator <email> <name>
+python -m app.admin disable-operator <email>
+python -m app.admin enable-operator <email>
+python -m app.admin reset-password <email>
+python -m app.admin list-operators
+```
+
+- `create-operator` asks for a temporary password, typed without echo. It sets `must_change_password`.
+- `reset-password` asks for a new temporary password, typed without echo. It sets `must_change_password` and ends the operator's existing sessions.
+- `disable-operator` blocks login and ends existing sessions. The account is kept, so past records still point to it.
+- `enable-operator` restores login for a disabled account.
+- `list-operators` shows email, name, enabled state, and whether a password change is pending. It never shows passwords or hashes.
+
+### Operator accountability
+
+Every operator action that changes data records the operator's user ID, for example a status change or a counter sale.
+
+### Email delivery
+
+The code is sent through a transactional email service. The API key is stored only in `backend/.env` as `BREVO_API_KEY`, and is never committed or logged.
+
+In development, the sender can be set to print the code to the server terminal instead of emailing it. This is controlled by a setting, and is off in production.
+
+### Removed
+
+- `POST /api/auth/register` is removed.
+- Password login is no longer available to students.
 
 ## 3. Products
 
