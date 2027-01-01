@@ -1,0 +1,68 @@
+@import "tailwindcss";
+
+/* Peach blossom theme */
+:root {
+  color-scheme: light;
+  --bg: #fff8f5;
+  --surface: #ffffff;
+  --ink: #3a1620;
+  --muted: #7b4f58;
+  --line: #f3d3d9;
+  --brand: linear-gradient(135deg, #ff7aa2, #ffb38a);
+  --on-brand: #3a1620;
+  --soft: linear-gradient(135deg, #ffe3ec, #ffe9dc);
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #1f1216;
+  --surface: #342027;
+  --ink: #ffeff0;
+  --muted: #e0b9bf;
+  --line: #56343e;
+  --brand: linear-gradient(135deg, #ff8fb0, #ffc09b);
+  --on-brand: #2b0d15;
+  --soft: linear-gradient(135deg, #6b2840, #6b3a2a);
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-line: var(--line);
+  --font-sans: "Manrope", system-ui, sans-serif;
+  --font-display: "Outfit", system-ui, sans-serif;
+}
+
+body {
+  @apply bg-bg font-sans text-ink;
+}
+
+h1,
+h2,
+h3 {
+  @apply font-display font-bold;
+}
+
+/* Shared building blocks */
+@utility bg-brand {
+  background-image: var(--brand);
+  color: var(--on-brand);
+}
+
+@utility bg-soft {
+  background-image: var(--soft);
+}
+
+@utility btn {
+  @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-4 font-semibold;
+}
+
+@utility btn-primary {
+  @apply btn bg-brand;
+}
+
+@utility card {
+  @apply rounded-xl border border-line bg-surface p-4;
+}
