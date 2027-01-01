@@ -2,17 +2,20 @@ import { Route, Routes } from 'react-router-dom'
 import RequireRole from './auth/RequireRole'
 import OperatorLayout from './layouts/OperatorLayout'
 import StudentLayout from './layouts/StudentLayout'
+import CartPage from './pages/CartPage'
 import LoginPage from './pages/LoginPage'
 import Placeholder from './pages/Placeholder'
+import ProductPage from './pages/ProductPage'
+import ProductsPage from './pages/ProductsPage'
 import RegisterPage from './pages/RegisterPage'
 
 export default function App() {
   return (
     <Routes>
       <Route element={<StudentLayout />}>
-        <Route index element={<Placeholder title="Products" />} />
-        <Route path="products/:id" element={<Placeholder title="Product details" />} />
-        <Route path="cart" element={<Placeholder title="Your cart" />} />
+        <Route index element={<ProductsPage />} />
+        <Route path="products/:id" element={<ProductPage />} />
+        <Route path="cart" element={<CartPage />} />
         <Route path="upload" element={<Placeholder title="Print a PDF" />} />
         <Route element={<RequireRole role="student" />}>
           <Route path="orders/:id" element={<Placeholder title="Order status" />} />
