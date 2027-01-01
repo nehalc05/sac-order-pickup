@@ -3,12 +3,15 @@ import RequireRole from './auth/RequireRole'
 import OperatorLayout from './layouts/OperatorLayout'
 import StudentLayout from './layouts/StudentLayout'
 import CartPage from './pages/CartPage'
+import CheckoutPage from './pages/CheckoutPage'
 import ChangePasswordPage from './pages/ChangePasswordPage'
 import LoginPage from './pages/LoginPage'
 import OperatorLoginPage from './pages/OperatorLoginPage'
+import OrderPage from './pages/OrderPage'
 import Placeholder from './pages/Placeholder'
 import ProductPage from './pages/ProductPage'
 import ProductsPage from './pages/ProductsPage'
+import UploadPage from './pages/UploadPage'
 
 export default function App() {
   return (
@@ -17,9 +20,10 @@ export default function App() {
         <Route index element={<ProductsPage />} />
         <Route path="products/:id" element={<ProductPage />} />
         <Route path="cart" element={<CartPage />} />
-        <Route path="upload" element={<Placeholder title="Print a PDF" />} />
         <Route element={<RequireRole role="student" />}>
-          <Route path="orders/:id" element={<Placeholder title="Order status" />} />
+          <Route path="upload" element={<UploadPage />} />
+          <Route path="checkout" element={<CheckoutPage />} />
+          <Route path="orders/:id" element={<OrderPage />} />
         </Route>
         <Route path="login" element={<LoginPage />} />
         <Route path="*" element={<Placeholder title="Page not found" />} />
