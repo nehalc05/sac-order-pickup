@@ -1,4 +1,5 @@
 import { NavLink, Outlet } from 'react-router-dom'
+import LogoutButton from '../components/LogoutButton'
 import ThemeToggle from '../components/ThemeToggle'
 
 const links = [
@@ -24,6 +25,7 @@ export default function OperatorLayout() {
             </NavLink>
           ))}
         </nav>
+        <LogoutButton />
       </aside>
       <main className="p-4 md:p-8">
         <Outlet />

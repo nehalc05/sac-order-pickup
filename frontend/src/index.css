@@ -10,6 +10,7 @@
   --line: #f3d3d9;
   --brand: linear-gradient(135deg, #ff7aa2, #ffb38a);
   --on-brand: #3a1620;
+  --danger: #b00020;
   --soft: linear-gradient(135deg, #ffe3ec, #ffe9dc);
 }
 
@@ -22,6 +23,7 @@
   --line: #56343e;
   --brand: linear-gradient(135deg, #ff8fb0, #ffc09b);
   --on-brand: #2b0d15;
+  --danger: #ff9b9b;
   --soft: linear-gradient(135deg, #6b2840, #6b3a2a);
 }
 
@@ -31,6 +33,7 @@
   --color-ink: var(--ink);
   --color-muted: var(--muted);
   --color-line: var(--line);
+  --color-danger: var(--danger);
   --font-sans: "Manrope", system-ui, sans-serif;
   --font-display: "Outfit", system-ui, sans-serif;
 }

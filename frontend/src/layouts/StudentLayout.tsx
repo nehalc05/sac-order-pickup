@@ -1,5 +1,7 @@
 import { FileUp, ShoppingCart, Store } from 'lucide-react'
 import { Link, NavLink, Outlet } from 'react-router-dom'
+import { useAuth } from '../auth/context'
+import LogoutButton from '../components/LogoutButton'
 import ThemeToggle from '../components/ThemeToggle'
 
 const links = [
@@ -9,12 +11,14 @@ const links = [
 ]
 
 export default function StudentLayout() {
+  const { user } = useAuth()
+
   return (
     <div className="mx-auto flex min-h-dvh max-w-2xl flex-col">
       <header className="flex items-center justify-between gap-3 p-4">
         <Link to="/" className="font-display text-xl font-bold">SAC Order &amp; Pickup</Link>
         <div className="flex gap-2">
-          <Link to="/login" className="btn">Log in</Link>
+          {user ? <LogoutButton /> : <Link to="/login" className="btn">Log in</Link>}
           <ThemeToggle />
         </div>
       </header>
