@@ -47,10 +47,12 @@ Run from `frontend/`:
 ```powershell
 npm install
 Copy-Item .env.example .env
-# VITE_API_BASE_URL defaults to /api; Vite proxies /api to http://localhost:8000 in development.
+# VITE_API_BASE_URL defaults to /api; Vite proxies /api to http://localhost:8000.
 npm run dev
 ```
-Open the Vite URL (default `http://localhost:5173`). Backend and frontend must be same-origin in production (or behind a reverse proxy that serves `/api` and the frontend together), because authentication uses an HttpOnly session cookie and CSRF header and the backend has no CORS middleware.
+Open the Vite URL (default `http://localhost:5173`) while the local FastAPI backend is running on port 8000.
+
+Backend and frontend must be same-origin (or behind a reverse proxy that serves `/api` and the frontend together), because authentication uses an HttpOnly session cookie and CSRF header and the backend has no CORS middleware.
 
 ### Tests
 ```powershell
