@@ -4,6 +4,8 @@ import OperatorLayout from './layouts/OperatorLayout'
 import StudentLayout from './layouts/StudentLayout'
 import CartPage from './pages/CartPage'
 import CheckoutPage from './pages/CheckoutPage'
+import CounterSalePage from './pages/CounterSalePage'
+import InventoryPage from './pages/InventoryPage'
 import ChangePasswordPage from './pages/ChangePasswordPage'
 import LoginPage from './pages/LoginPage'
 import OperatorLoginPage from './pages/OperatorLoginPage'
@@ -38,9 +40,9 @@ export default function App() {
         <Route path="operator" element={<OperatorLayout />}>
           <Route index element={<QueuePage />} />
           <Route path="orders/:id" element={<OperatorOrderPage />} />
-          <Route path="counter-sale" element={<Placeholder title="Counter sale" />} />
+          <Route path="counter-sale" element={<CounterSalePage />} />
           <Route path="products" element={<Placeholder title="Manage products" />} />
-          <Route path="inventory" element={<Placeholder title="Inventory" />} />
+          <Route path="inventory" element={<InventoryPage />} />
           <Route path="sales" element={<Placeholder title="Sales" />} />
         </Route>
       </Route>

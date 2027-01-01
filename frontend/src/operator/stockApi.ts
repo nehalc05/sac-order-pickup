@@ -1,0 +1,31 @@
+import { api } from '../api/client'
+
+export type StockItem = { product_id: number; name: string; stock_quantity: number; low_stock: boolean }
+export type Inventory = { items: StockItem[]; low_stock_count: number }
+
+export type PaymentMethod = 'cash' | 'upi'
+
+export type CounterSale = {
+  id: number
+  payment_method: PaymentMethod
+  total: string
+  items: { product_id: number; name: string; unit_price: string; quantity: number; line_total: string }[]
+  created_at: string
+}
+
+export type Adjustment = { product_id: number; change: number; reason: 'restock' | 'manual_adjustment'; note?: string }
+
+export const getInventory = async () => (await api.get<Inventory>('/operator/inventory')).data
+
+export const adjustStock = async (adjustment: Adjustment) => {
+  await api.post('/operator/inventory/adjustments', adjustment)
+}
+
+export const createSale = async (payment_method: PaymentMethod, items: { product_id: number; quantity: number }[]) =>
+  (await api.post<CounterSale>('/operator/counter-sales', { payment_method, items })).data
+
+export const getTodaysSales = async () => {
+  // The contract says "a list", so accept a bare array or { items }
+  const { data } = await api.get<CounterSale[] | { items: CounterSale[] }>('/operator/counter-sales')
+  return Array.isArray(data) ? data : data.items
+}

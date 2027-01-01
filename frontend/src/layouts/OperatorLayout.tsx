@@ -1,6 +1,8 @@
 import { NavLink, Outlet } from 'react-router-dom'
 import LogoutButton from '../components/LogoutButton'
 import ThemeToggle from '../components/ThemeToggle'
+import { getInventory } from '../operator/stockApi'
+import { usePolled } from '../operator/usePolled'
 
 const links = [
   { to: '/operator', label: 'Orders' },
@@ -11,6 +13,8 @@ const links = [
 ]
 
 export default function OperatorLayout() {
+  const low = usePolled('low-stock', getInventory).data?.low_stock_count ?? 0
+
   return (
     <div className="min-h-dvh md:grid md:grid-cols-[15rem_1fr]">
       <aside className="flex flex-col gap-4 border-line bg-surface p-4 md:border-r">
@@ -22,6 +26,9 @@ export default function OperatorLayout() {
           {links.map(({ to, label }) => (
             <NavLink key={to} to={to} end className={({ isActive }) => `btn md:justify-start ${isActive ? 'bg-brand' : ''}`}>
               {label}
+              {label === 'Inventory' && low > 0 && (
+                <span className="rounded-full border border-current px-2 text-sm" aria-label={`${low} low on stock`}>{low}</span>
+              )}
             </NavLink>
           ))}
         </nav>
