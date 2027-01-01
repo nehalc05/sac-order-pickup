@@ -24,8 +24,13 @@ export const adjustStock = async (adjustment: Adjustment) => {
 export const createSale = async (payment_method: PaymentMethod, items: { product_id: number; quantity: number }[]) =>
   (await api.post<CounterSale>('/operator/counter-sales', { payment_method, items })).data
 
-export const getTodaysSales = async () => {
+// `date` is YYYY-MM-DD in Asia/Kolkata. Without it the backend returns today.
+export const getSales = async (date?: string) => {
   // The contract says "a list", so accept a bare array or { items }
-  const { data } = await api.get<CounterSale[] | { items: CounterSale[] }>('/operator/counter-sales')
+  const { data } = await api.get<CounterSale[] | { items: CounterSale[] }>('/operator/counter-sales', {
+    params: { date },
+  })
   return Array.isArray(data) ? data : data.items
 }
+
+export const getTodaysSales = () => getSales()

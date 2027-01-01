@@ -39,7 +39,7 @@ The tests use fake API responses, so they don't show that frontend and backend a
 | `/operator/counter-sale` | Operator | Cash or UPI sale |
 | `/operator/products` | Operator | Add, edit, activate, history |
 | `/operator/inventory` | Operator | Stock and adjustments |
-| `/operator/sales` | Operator | Not built yet |
+| `/operator/sales` | Operator | Counter sales for a day. Online orders not included yet |
 
 ## Folders in `frontend/src`
 
@@ -55,5 +55,5 @@ The tests use fake API responses, so they don't show that frontend and backend a
 
 ## Waiting on the backend
 
-- Sales summaries, needed for the Sales dashboard.
+- Sales summaries, needed to add online orders to the Sales page.
 - A categories endpoint. Categories are currently read from up to 100 products.
