@@ -40,11 +40,6 @@ export default function CheckoutPage() {
     setShortages([])
     try {
       const next = await startCheckout()
-      if (!next.payment?.key_id?.trim()) {
-        setBill(undefined)
-        setError('Payment is unavailable: the Razorpay Key ID is missing from the checkout response.')
-        return
-      }
       failed.current = false
       setNow(Date.now())
       setBill(next)
@@ -86,13 +81,9 @@ export default function CheckoutPage() {
           if (!failed.current) setError('Payment cancelled. You can try again before the timer ends.')
         },
       })
-    } catch (e) {
+    } catch {
       setBusy(false)
-      setError(
-        e instanceof Error && e.message.includes('Razorpay Key ID is missing')
-          ? e.message
-          : 'Couldn’t open the payment window. Check your connection and try again.',
-      )
+      setError('Couldn’t open the payment window. Check your connection and try again.')
     }
   }
 
@@ -129,7 +120,7 @@ export default function CheckoutPage() {
       return (
         <div className="card bg-soft flex flex-col items-start gap-3">
           <p>There’s nothing to pay for yet.</p>
-          <Link to="/shop" className="btn-primary">Browse products</Link>
+          <Link to="/" className="btn-primary">Browse products</Link>
           <Link to="/upload" className="btn underline">Print a PDF</Link>
         </div>
       )

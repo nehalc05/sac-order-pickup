@@ -94,7 +94,7 @@ export default function OrderPage() {
         <h1 className="text-3xl">My order</h1>
         <div className="card bg-soft flex flex-col items-start gap-3">
           <p>You have no current order.</p>
-          <Link to="/shop" className="btn-primary">Browse products</Link>
+          <Link to="/" className="btn-primary">Browse products</Link>
         </div>
       </section>
     )

@@ -2,11 +2,10 @@ import { FileUp, Package, ShoppingCart, Store } from 'lucide-react'
 import { Link, NavLink, Outlet } from 'react-router-dom'
 import { useAuth } from '../auth/context'
 import LogoutButton from '../components/LogoutButton'
-import PageTransition from '../components/PageTransition'
 import ThemeToggle from '../components/ThemeToggle'
 
 const links = [
-  { to: '/shop', label: 'Shop', icon: Store },
+  { to: '/', label: 'Shop', icon: Store },
   { to: '/upload', label: 'Print', icon: FileUp },
   { to: '/cart', label: 'Cart', icon: ShoppingCart },
   { to: '/orders/current', label: 'Order', icon: Package },
@@ -25,7 +24,7 @@ export default function StudentLayout() {
         </div>
       </header>
       <main className="flex-1 p-4">
-        <PageTransition><Outlet /></PageTransition>
+        <Outlet />
       </main>
       <nav aria-label="Main" className="sticky bottom-0 grid grid-cols-4 gap-2 border-t-[3px] border-ink bg-surface p-2">
         {links.map(({ to, label, icon: Icon }) => (

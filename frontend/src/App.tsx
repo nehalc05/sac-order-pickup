@@ -1,6 +1,5 @@
 import { Route, Routes } from 'react-router-dom'
 import RequireRole from './auth/RequireRole'
-import PageTransition from './components/PageTransition'
 import OperatorLayout from './layouts/OperatorLayout'
 import StudentLayout from './layouts/StudentLayout'
 import CartPage from './pages/CartPage'
@@ -19,16 +18,12 @@ import ProductsPage from './pages/ProductsPage'
 import QueuePage from './pages/QueuePage'
 import SalesPage from './pages/SalesPage'
 import UploadPage from './pages/UploadPage'
-import Welcome from './pages/Welcome'
 
 export default function App() {
   return (
     <Routes>
-      <Route index element={<PageTransition><Welcome /></PageTransition>} />
-      <Route path="welcome" element={<PageTransition><Welcome /></PageTransition>} />
-
-      <Route path="/" element={<StudentLayout />}>
-        <Route path="shop" element={<ProductsPage />} />
+      <Route element={<StudentLayout />}>
+        <Route index element={<ProductsPage />} />
         <Route path="products/:id" element={<ProductPage />} />
         <Route path="cart" element={<CartPage />} />
         <Route element={<RequireRole role="student" />}>
@@ -38,13 +33,12 @@ export default function App() {
           <Route path="orders/:id" element={<OrderPage />} />
         </Route>
         <Route path="login" element={<LoginPage />} />
-        <Route path="register" element={<LoginPage />} />
         <Route path="*" element={<Placeholder title="Page not found" />} />
       </Route>
 
-      <Route path="operator/login" element={<main className="p-4"><PageTransition><OperatorLoginPage /></PageTransition></main>} />
+      <Route path="operator/login" element={<main className="p-4"><OperatorLoginPage /></main>} />
       <Route element={<RequireRole role="operator" />}>
-        <Route path="operator/change-password" element={<main className="p-4"><PageTransition><ChangePasswordPage /></PageTransition></main>} />
+        <Route path="operator/change-password" element={<main className="p-4"><ChangePasswordPage /></main>} />
         <Route path="operator" element={<OperatorLayout />}>
           <Route index element={<QueuePage />} />
           <Route path="orders/:id" element={<OperatorOrderPage />} />

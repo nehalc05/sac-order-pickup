@@ -1,11 +1,10 @@
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useForm } from 'react-hook-form'
-import { Link, Navigate, useLocation } from 'react-router-dom'
+import { Navigate, useLocation } from 'react-router-dom'
 import { z } from 'zod'
 import { readError } from '../api/client'
 import { useAuth } from '../auth/context'
 import Field from '../components/Field'
-import PasswordField from '../components/PasswordField'
 
 const schema = z.object({
   email: z.string().trim().pipe(z.email('Enter a valid email address.')),
@@ -41,17 +40,13 @@ export default function OperatorLoginPage() {
       ) : (
         <form onSubmit={onSubmit} noValidate className="flex flex-col gap-4">
           <Field id="email" type="email" label="Email" autoComplete="email" error={errors.email?.message} {...register('email')} />
-          <PasswordField id="password" label="Password" autoComplete="current-password" error={errors.password?.message} {...register('password')} />
+          <Field id="password" type="password" label="Password" autoComplete="current-password" error={errors.password?.message} {...register('password')} />
           {errors.root && <p role="alert" className="text-danger">{errors.root.message}</p>}
           <button type="submit" className="btn-primary" disabled={isSubmitting}>
             {isSubmitting ? 'Logging in…' : 'Log in'}
           </button>
         </form>
       )}
-      <div className="flex flex-wrap gap-4 text-sm">
-        <Link to="/welcome" className="underline">Back to role selection</Link>
-        <Link to="/login" className="underline">Student log in</Link>
-      </div>
     </section>
   )
 }

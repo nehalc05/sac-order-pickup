@@ -36,7 +36,7 @@ export default function CartPage() {
       return (
         <div className="card bg-soft flex flex-col items-start gap-3">
           <p>Your cart is empty.</p>
-          <Link to="/shop" className="btn-primary">Browse products</Link>
+          <Link to="/" className="btn-primary">Browse products</Link>
           <Link to="/checkout" className="btn underline">Pay for print jobs</Link>
         </div>
       )

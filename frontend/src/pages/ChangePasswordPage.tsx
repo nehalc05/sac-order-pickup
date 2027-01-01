@@ -4,8 +4,8 @@ import { useNavigate } from 'react-router-dom'
 import { z } from 'zod'
 import { readError } from '../api/client'
 import { useAuth } from '../auth/context'
+import Field from '../components/Field'
 import LogoutButton from '../components/LogoutButton'
-import PasswordField from '../components/PasswordField'
 
 const schema = z
   .object({
@@ -41,9 +41,9 @@ export default function ChangePasswordPage() {
     <section className="mx-auto flex max-w-sm flex-col gap-4">
       <h1 className="text-3xl">Change password</h1>
       <form onSubmit={onSubmit} noValidate className="flex flex-col gap-4">
-        <PasswordField id="current_password" label="Current password" autoComplete="current-password" error={errors.current_password?.message} {...register('current_password')} />
-        <PasswordField id="new_password" label="New password" autoComplete="new-password" error={errors.new_password?.message} {...register('new_password')} />
-        <PasswordField id="confirm" label="Confirm new password" autoComplete="new-password" error={errors.confirm?.message} {...register('confirm')} />
+        <Field id="current_password" type="password" label="Current password" autoComplete="current-password" error={errors.current_password?.message} {...register('current_password')} />
+        <Field id="new_password" type="password" label="New password" autoComplete="new-password" error={errors.new_password?.message} {...register('new_password')} />
+        <Field id="confirm" type="password" label="Confirm new password" autoComplete="new-password" error={errors.confirm?.message} {...register('confirm')} />
         {errors.root && <p role="alert" className="text-danger">{errors.root.message}</p>}
         <button type="submit" className="btn-primary" disabled={isSubmitting}>
           {isSubmitting ? 'Saving…' : 'Change password'}

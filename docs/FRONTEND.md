@@ -22,11 +22,10 @@ API requests go to `/api`. In development, Vite proxies them to the backend (see
 
 | Path | Who | Purpose |
 |---|---|---|
-| `/`, `/welcome` | Everyone | Role selection: student or operator login |
-| `/shop` | Everyone | Product list, search, filters, pages |
+| `/` | Everyone | Product list, search, filters, pages |
 | `/products/:id` | Everyone | Product details |
 | `/cart` | Student (others see a message) | Cart |
-| `/login`, `/register` | Students | Email code (OTP) login or account creation, `@mail.jiit.ac.in` only |
+| `/login` | Students | Email code (OTP) login, `@mail.jiit.ac.in` only |
 | `/upload` | Student | PDF upload and print options |
 | `/checkout` | Student | Final bill and Razorpay payment |
 | `/orders/current`, `/orders/:id` | Student | Order status and pickup estimate |

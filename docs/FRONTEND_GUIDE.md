@@ -28,9 +28,8 @@ The tests use fake API responses, so they don't show that frontend and backend a
 
 | Address | Who | What |
 |---|---|---|
-| `/`, `/welcome` | Anyone | Choose student or operator login |
-| `/shop`, `/products/:id` | Anyone | Shop and product details |
-| `/login`, `/register` | Student | Email code login or account creation |
+| `/`, `/products/:id` | Anyone | Shop and product details |
+| `/login` | Student | Email code login |
 | `/cart` | Student | Cart |
 | `/upload` | Student | PDF upload and print options |
 | `/checkout` | Student | Bill and Razorpay payment |
