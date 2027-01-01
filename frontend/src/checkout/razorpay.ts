@@ -42,10 +42,14 @@ type Handlers = {
 
 // No amount is passed: Razorpay reads it from the order the backend created
 export async function openRazorpay(payment: Checkout['payment'], { onSuccess, onFailed, onClosed }: Handlers) {
+  const key = payment.key_id?.trim()
+  if (!key) {
+    throw new Error('Razorpay Key ID is missing. Add RAZORPAY_KEY_ID to backend/.env and restart the backend.')
+  }
   await loadScript()
   if (!window.Razorpay) throw new Error('Razorpay did not load')
   const checkout = new window.Razorpay({
-    key: payment.key_id,
+    key,
     order_id: payment.razorpay_order_id,
     name: 'SAC Order & Pickup',
     // A failed payment ends the order, so a retry has to start a new checkout

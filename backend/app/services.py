@@ -36,7 +36,11 @@ class PaymentProviderError(Exception):
 
 def razorpay_credentials() -> tuple[str, str, str]:
     s = get_settings()
-    return s.razorpay_key_id, s.razorpay_key_secret, s.razorpay_webhook_secret
+    return (
+        s.razorpay_key_id.strip(),
+        s.razorpay_key_secret.strip(),
+        s.razorpay_webhook_secret.strip(),
+    )
 
 
 def money(value: Decimal) -> str:

@@ -117,7 +117,7 @@ describe('route protection', () => {
 
 describe('theme', () => {
   it('switches between light and dark', () => {
-    open('/')
+    open('/shop')
     press('Switch to dark theme')
     expect(document.documentElement.dataset.theme).toBe('dark')
   })
@@ -138,7 +138,7 @@ describe('products and cart', () => {
     vi.mocked(cartApi.updateItem).mockResolvedValue(cartOf(2))
     vi.mocked(cartApi.removeItem).mockResolvedValue(cartOf(0))
 
-    open('/')
+    open('/shop')
     fireEvent.click(await screen.findByRole('button', { name: 'Add to cart: A4 Notebook' }))
     await screen.findByText('1 in cart')
     fireEvent.click(screen.getByRole('link', { name: 'Cart' }))
@@ -151,15 +151,34 @@ describe('products and cart', () => {
   })
 
   it('asks a logged-out visitor to log in before adding', async () => {
-    open('/')
+    open('/shop')
     expect(await screen.findByRole('link', { name: 'Log in to add' })).toBeInTheDocument()
     expect(cartApi.addItem).not.toHaveBeenCalled()
   })
 
   it('shows an error with a retry button when products fail to load', async () => {
     vi.mocked(productsApi.getProducts).mockRejectedValue(apiError(500, 'INTERNAL_ERROR', 'Something went wrong.'))
-    open('/')
+    open('/shop')
     expect(await screen.findByRole('alert')).toHaveTextContent('Something went wrong.')
     expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument()
+  })
+})
+
+describe('welcome and role selection', () => {
+  it('starts at the welcome page and offers student and operator login', async () => {
+    open('/')
+    expect(screen.getByRole('heading', { name: 'Welcome to SAC Order & Pickup' })).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('link', { name: 'Student Login' }))
+    expect(await screen.findByRole('heading', { name: 'Log in' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('link', { name: 'Create account' }))
+    expect(await screen.findByRole('heading', { name: 'Create account' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('link', { name: 'Back to role selection' }))
+    expect(await screen.findByRole('heading', { name: 'Welcome to SAC Order & Pickup' })).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('link', { name: 'Operator Login' }))
+    expect(await screen.findByRole('heading', { name: 'Operator log in' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('link', { name: 'Back to role selection' }))
+    expect(await screen.findByRole('heading', { name: 'Welcome to SAC Order & Pickup' })).toBeInTheDocument()
   })
 })

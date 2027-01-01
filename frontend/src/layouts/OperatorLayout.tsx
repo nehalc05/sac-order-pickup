@@ -1,5 +1,6 @@
 import { NavLink, Outlet } from 'react-router-dom'
 import LogoutButton from '../components/LogoutButton'
+import PageTransition from '../components/PageTransition'
 import ThemeToggle from '../components/ThemeToggle'
 import { getInventory } from '../operator/stockApi'
 import { usePolled } from '../operator/usePolled'
@@ -35,7 +36,7 @@ export default function OperatorLayout() {
         <LogoutButton />
       </aside>
       <main className="p-4 md:p-8">
-        <Outlet />
+        <PageTransition><Outlet /></PageTransition>
       </main>
     </div>
   )

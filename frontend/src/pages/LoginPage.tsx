@@ -1,7 +1,7 @@
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useState } from 'react'
 import { useForm } from 'react-hook-form'
-import { Navigate, useLocation } from 'react-router-dom'
+import { Link, Navigate, useLocation } from 'react-router-dom'
 import { z } from 'zod'
 import { readError } from '../api/client'
 import { requestOtp } from '../auth/authApi'
@@ -92,15 +92,25 @@ function CodeStep({ email, onBack }: { email: string; onBack: () => void }) {
 
 export default function LoginPage() {
   const { user } = useAuth()
-  const from: string | undefined = useLocation().state?.from
+  const location = useLocation()
+  const from: string | undefined = location.state?.from
+  const isRegister = location.pathname === '/register'
   const [email, setEmail] = useState('')
 
-  if (user) return <Navigate to={user.role === 'operator' ? '/operator' : (from ?? '/')} replace />
+  if (user) return <Navigate to={user.role === 'operator' ? '/operator' : (from ?? '/shop')} replace />
 
   return (
     <section className="mx-auto flex max-w-sm flex-col gap-4">
-      <h1 className="text-3xl">Log in</h1>
+      <h1 className="text-3xl">{isRegister ? 'Create account' : 'Log in'}</h1>
       {email ? <CodeStep email={email} onBack={() => setEmail('')} /> : <EmailStep onSent={setEmail} />}
+      <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
+        <Link to="/welcome" className="underline">Back to role selection</Link>
+        {isRegister ? (
+          <Link to="/login" className="underline">Already have an account? Log in</Link>
+        ) : (
+          <Link to="/register" className="underline">Create account</Link>
+        )}
+      </div>
     </section>
   )
 }

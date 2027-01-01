@@ -100,3 +100,17 @@ describe('checkout', () => {
     expect(razorpay.openRazorpay).not.toHaveBeenCalled()
   })
 })
+
+describe('payment configuration errors', () => {
+  it('shows a clear error when the checkout response has no Razorpay Key ID', async () => {
+    vi.mocked(checkoutApi.startCheckout).mockResolvedValue({
+      ...bill,
+      payment: { ...bill.payment, key_id: '' },
+    })
+    open('/checkout')
+    fireEvent.click(await screen.findByRole('button', { name: 'Get final bill' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Razorpay Key ID is missing')
+    expect(screen.queryByRole('button', { name: /^Pay/ })).not.toBeInTheDocument()
+    expect(razorpay.openRazorpay).not.toHaveBeenCalled()
+  })
+})

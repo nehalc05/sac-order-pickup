@@ -26,7 +26,7 @@ export default function RequireRole({ role }: { role: User['role'] }) {
     return (
       <div className="flex flex-col items-start gap-3 p-4">
         <p>Your account can’t open this page.</p>
-        <Link to="/" className="btn-primary">Go to the shop</Link>
+        <Link to="/shop" className="btn-primary">Go to the shop</Link>
       </div>
     )
   }

@@ -11,7 +11,7 @@ export default function ProductPage() {
 
   return (
     <section className="flex flex-col items-start gap-4">
-      <Link to="/" className="underline">Back to products</Link>
+      <Link to="/shop" className="underline">Back to products</Link>
       {code === 'NOT_FOUND' ? (
         <h1 className="text-2xl">This product isn’t available.</h1>
       ) : !data ? (
