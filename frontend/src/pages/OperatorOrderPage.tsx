@@ -34,7 +34,14 @@ export default function OperatorOrderPage() {
   }
 
   const data = order.data
-  if (!data) return <LoadState error={order.error} retry={order.refresh} />
+  if (!data) {
+    return (
+      <section className="flex max-w-2xl flex-col gap-4">
+        <Link to="/operator" className="btn self-start underline">Back to queue</Link>
+        <LoadState error={order.error} retry={order.refresh} />
+      </section>
+    )
+  }
   const step = steps[data.status]
 
   return (
