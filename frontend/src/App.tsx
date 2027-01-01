@@ -7,10 +7,12 @@ import CheckoutPage from './pages/CheckoutPage'
 import ChangePasswordPage from './pages/ChangePasswordPage'
 import LoginPage from './pages/LoginPage'
 import OperatorLoginPage from './pages/OperatorLoginPage'
+import OperatorOrderPage from './pages/OperatorOrderPage'
 import OrderPage from './pages/OrderPage'
 import Placeholder from './pages/Placeholder'
 import ProductPage from './pages/ProductPage'
 import ProductsPage from './pages/ProductsPage'
+import QueuePage from './pages/QueuePage'
 import UploadPage from './pages/UploadPage'
 
 export default function App() {
@@ -34,8 +36,8 @@ export default function App() {
       <Route element={<RequireRole role="operator" />}>
         <Route path="operator/change-password" element={<main className="p-4"><ChangePasswordPage /></main>} />
         <Route path="operator" element={<OperatorLayout />}>
-          <Route index element={<Placeholder title="Order queue" />} />
-          <Route path="orders/:id" element={<Placeholder title="Order details" />} />
+          <Route index element={<QueuePage />} />
+          <Route path="orders/:id" element={<OperatorOrderPage />} />
           <Route path="counter-sale" element={<Placeholder title="Counter sale" />} />
           <Route path="products" element={<Placeholder title="Manage products" />} />
           <Route path="inventory" element={<Placeholder title="Inventory" />} />
