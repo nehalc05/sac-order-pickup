@@ -2,6 +2,7 @@ import { Route, Routes } from 'react-router-dom'
 import OperatorLayout from './layouts/OperatorLayout'
 import StudentLayout from './layouts/StudentLayout'
 import Placeholder from './pages/Placeholder'
+import StudentEntry from './pages/StudentEntry'
 
 export default function App() {
   return (
@@ -12,8 +13,8 @@ export default function App() {
         <Route path="cart" element={<Placeholder title="Your cart" />} />
         <Route path="upload" element={<Placeholder title="Print a PDF" />} />
         <Route path="orders/:id" element={<Placeholder title="Order status" />} />
-        <Route path="login" element={<Placeholder title="Log in" />} />
-        <Route path="register" element={<Placeholder title="Create account" />} />
+        <Route path="login" element={<StudentEntry mode="login" />} />
+        <Route path="register" element={<StudentEntry mode="register" />} />
         <Route path="*" element={<Placeholder title="Page not found" />} />
       </Route>
 

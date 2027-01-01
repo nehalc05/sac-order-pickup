@@ -15,6 +15,7 @@ export default function StudentLayout() {
         <Link to="/" className="font-display text-xl font-bold">SAC Order &amp; Pickup</Link>
         <div className="flex gap-2">
           <Link to="/login" className="btn">Log in</Link>
+          <Link to="/register" className="btn">Create account</Link>
           <ThemeToggle />
         </div>
       </header>

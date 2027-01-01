@@ -21,6 +21,16 @@ describe('app shell', () => {
     expect(screen.getByRole('heading', { name: 'Order queue' })).toBeInTheDocument()
   })
 
+  it('navigates between student login and create account pages', () => {
+    open('/')
+    fireEvent.click(screen.getByRole('link', { name: 'Log in' }))
+    expect(screen.getByRole('heading', { name: 'Student log in' })).toBeInTheDocument()
+    fireEvent.click(screen.getAllByRole('link', { name: 'Create account' })[0])
+    expect(screen.getByRole('heading', { name: 'Create account' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('link', { name: 'Already have an account? Log in' }))
+    expect(screen.getByRole('heading', { name: 'Student log in' })).toBeInTheDocument()
+  })
+
   it('switches between light and dark', () => {
     open('/')
     fireEvent.click(screen.getByRole('button', { name: 'Switch to dark theme' }))
