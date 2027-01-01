@@ -1,10 +1,9 @@
 import json
-from datetime import date, datetime, timezone
+from datetime import datetime, timezone
 from decimal import Decimal
 
 from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
-from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from app import admin, catalogue, inventory, orders, otp, printing, services
@@ -778,7 +777,51 @@ def list_counter_sales(
         .order_by(CounterSale.created_at.desc(), CounterSale.id.desc())
         .all()
     )
-    return {"items": [_sale_out(db, s) for s in sales]}
+    paid_orders = (
+        db.query(Order)
+        .filter(Order.paid_at >= start, Order.paid_at < end)
+        .order_by(Order.paid_at.desc(), Order.id.desc())
+        .all()
+    )
+    online_orders = []
+    for order in paid_orders:
+        items = [
+            {
+                "product_id": item.product_id,
+                "name": item.name,
+                "unit_price": str(item.unit_price),
+                "quantity": item.quantity,
+                "line_total": str(item.line_total),
+            }
+            for item in db.query(OrderItem)
+            .filter(OrderItem.order_id == order.id)
+            .order_by(OrderItem.id)
+            .all()
+        ]
+        items.extend(
+            {
+                "product_id": -job.id,
+                "name": f"Print job: {job.original_filename}",
+                "unit_price": str(job.unit_rate),
+                "quantity": job.page_count * job.copies,
+                "line_total": str(job.charge),
+            }
+            for job in db.query(PrintJob)
+            .filter(PrintJob.order_id == order.id)
+            .order_by(PrintJob.id)
+            .all()
+        )
+        online_orders.append(
+            {
+                "id": order.id,
+                "source": "online",
+                "payment_method": "razorpay",
+                "total": str(order.total),
+                "items": items,
+                "created_at": (order.paid_at or order.created_at).isoformat(),
+            }
+        )
+    return {"items": [_sale_out(db, s) for s in sales], "online_orders": online_orders}
 
 
 @operator_inventory_router.post("/inventory/adjustments", status_code=201)

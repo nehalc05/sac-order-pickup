@@ -2,7 +2,7 @@ import { useState } from 'react'
 import Field from '../components/Field'
 import LoadState from '../components/LoadState'
 import { time } from '../operator/labels'
-import { getSales, type CounterSale } from '../operator/stockApi'
+import { getSalesReport, type CounterSale } from '../operator/stockApi'
 import { usePolled } from '../operator/usePolled'
 import { formatPaise, formatPrice, toPaise } from '../products/money'
 
@@ -25,19 +25,24 @@ function byProduct(sales: CounterSale[]) {
 export default function SalesPage() {
   const [picked, setPicked] = useState('')
   const date = picked || today()
-  const sales = usePolled(`sales:${date}`, () => getSales(date))
-  const data = sales.data
+  const sales = usePolled(`sales:${date}`, () => getSalesReport(date))
+  const counterSales = sales.data?.counter_sales
+  const onlineOrders = sales.data?.online_orders
+  const data = sales.data && [...sales.data.counter_sales, ...sales.data.online_orders]
+    .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))
 
   const totals = data && [
-    { id: 'total', label: 'Counter total', paise: sum(data) },
-    { id: 'cash', label: 'Cash', paise: sum(data.filter((s) => s.payment_method === 'cash')) },
-    { id: 'upi', label: 'UPI', paise: sum(data.filter((s) => s.payment_method === 'upi')) },
+    { id: 'total', label: 'Total sales', paise: sum(data) },
+    { id: 'counter', label: 'Counter sales', paise: sum(counterSales ?? []) },
+    { id: 'online', label: 'Online sales', paise: sum(onlineOrders ?? []) },
+    { id: 'cash', label: 'Cash', paise: sum((counterSales ?? []).filter((s) => s.payment_method === 'cash')) },
+    { id: 'upi', label: 'UPI', paise: sum((counterSales ?? []).filter((s) => s.payment_method === 'upi')) },
   ]
 
   return (
     <section className="flex max-w-3xl flex-col gap-4">
       <h1 className="text-3xl">Sales</h1>
-      <p className="text-muted">Counter sales only. Online orders aren’t included yet.</p>
+      <p className="text-muted">Paid online orders and counter sales for the selected day.</p>
       <div className="self-start">
         <Field id="sales-date" type="date" label="Date" value={date} max={today()} onChange={(e) => setPicked(e.target.value)} />
       </div>
@@ -47,7 +52,7 @@ export default function SalesPage() {
       ) : (
         <>
           {sales.error && <p role="alert" className="text-danger">Not updating: {sales.error}</p>}
-          <dl className="grid gap-3 sm:grid-cols-3">
+          <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
             {totals.map((t) => (
               <div key={t.id} className="card bg-soft">
                 <dt>{t.label}</dt>
@@ -57,7 +62,7 @@ export default function SalesPage() {
           </dl>
 
           {data.length === 0 ? (
-            <p className="text-muted">No counter sales on this day.</p>
+            <p className="text-muted">No sales on this day.</p>
           ) : (
             <>
               <h2 className="text-xl">By product</h2>
@@ -75,7 +80,7 @@ export default function SalesPage() {
                 {data.map((s) => (
                   <li key={s.id} className="flex justify-between gap-3">
                     <span>
-                      {time(s.created_at)}, {s.payment_method === 'upi' ? 'UPI' : 'cash'}
+                      {time(s.created_at)}, {s.source === 'online' ? 'Online · Razorpay' : s.payment_method === 'upi' ? 'Counter · UPI' : 'Counter · cash'}
                       <span className="block text-sm text-muted">
                         {s.items.map((i) => `${i.name} × ${i.quantity}`).join(', ')}
                       </span>

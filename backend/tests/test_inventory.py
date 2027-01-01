@@ -25,7 +25,10 @@ from app.models import (  # noqa: E402
     CounterSale,
     CounterSaleItem,
     InventoryTransaction,
+    Order,
+    OrderItem,
     PaymentRecord,
+    PrintJob,
     Product,
     User,
 )
@@ -497,6 +500,67 @@ def test_counter_sale_list_filters_by_kolkata_day():
     assert [item["id"] for item in first_day.json()["items"]] == [first.id]
     assert second_day.status_code == 200
     assert [item["id"] for item in second_day.json()["items"]] == [second.id]
+
+
+def test_sales_report_includes_paid_online_orders_and_print_jobs():
+    product = make_product()
+    operator, _ = make_operator()
+    paid_at = datetime(2027, 1, 1, 12, 0, tzinfo=timezone.utc)
+    with TestSessionLocal() as db:
+        student = User(
+            full_name="Student",
+            email="sales-student@mail.jiit.ac.in",
+            password_hash=None,
+            role="student",
+            must_change_password=False,
+            is_disabled=False,
+        )
+        db.add(student)
+        db.flush()
+        order = Order(
+            user_id=student.id,
+            status="paid",
+            total=Decimal("59.00"),
+            paid_at=paid_at,
+            created_at=paid_at,
+        )
+        db.add(order)
+        db.flush()
+        db.add(OrderItem(
+            order_id=order.id,
+            product_id=product,
+            name="A4 Notebook",
+            unit_price=Decimal("55.00"),
+            quantity=1,
+            line_total=Decimal("55.00"),
+        ))
+        db.add(PrintJob(
+            user_id=student.id,
+            original_filename="notes.pdf",
+            stored_name="sales-report-print-job",
+            page_count=2,
+            copies=1,
+            colour=False,
+            order_id=order.id,
+            unit_rate=Decimal("2.00"),
+            charge=Decimal("4.00"),
+        ))
+        db.commit()
+
+    response = operator.get("/api/operator/counter-sales", params={"date": "2027-01-01"})
+
+    assert response.status_code == 200
+    report = response.json()
+    assert report["items"] == []
+    assert len(report["online_orders"]) == 1
+    online_order = report["online_orders"][0]
+    assert online_order["total"] == "59.00"
+    assert online_order["payment_method"] == "razorpay"
+    assert online_order["source"] == "online"
+    assert [item["name"] for item in online_order["items"]] == [
+        "A4 Notebook",
+        "Print job: notes.pdf",
+    ]
 
 
 def test_counter_sale_list_malformed_date_returns_422():

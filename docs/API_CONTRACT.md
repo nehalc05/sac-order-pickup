@@ -811,9 +811,16 @@ Errors:
 
 #### GET /api/operator/counter-sales
 
-Operator only. Returns counter sales for today, newest first. Optional query `date` in `YYYY-MM-DD` format, in the shop's time zone, Asia/Kolkata.
+Operator only. Returns counter sales and paid online orders for today, newest first within each list. Optional query `date` in `YYYY-MM-DD` format, in the shop's time zone, Asia/Kolkata. Online orders are filtered by their payment time; their item list includes product lines and print jobs.
 
-Success: `200 OK`, a list of counter sales in the same shape as the create response.
+Success: `200 OK`:
+
+```json
+{
+  "items": [{ "id": 1, "payment_method": "cash", "total": "15.00", "items": [], "created_at": "..." }],
+  "online_orders": [{ "id": 2, "source": "online", "payment_method": "razorpay", "total": "59.00", "items": [], "created_at": "..." }]
+}
+```
 
 ### Manual stock adjustment
 

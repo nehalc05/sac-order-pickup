@@ -39,20 +39,28 @@ beforeEach(() => {
 })
 
 describe('sales', () => {
-  it('splits cash and UPI and adds up each product', async () => {
-    vi.mocked(stockApi.getSales).mockResolvedValue([sale(1, 'cash', 2), sale(2, 'upi', 3)])
+  it('includes online orders alongside counter sales', async () => {
+    vi.mocked(stockApi.getSalesReport).mockResolvedValue({
+      counter_sales: [sale(1, 'cash', 2), sale(2, 'upi', 3)],
+      online_orders: [{
+        ...sale(3, 'upi', 1),
+        source: 'online',
+      }],
+    })
     open()
-    expect(await screen.findByTestId('sales-total')).toHaveTextContent('₹75')
+    expect(await screen.findByTestId('sales-total')).toHaveTextContent('₹90')
+    expect(screen.getByTestId('sales-counter')).toHaveTextContent('₹75')
+    expect(screen.getByTestId('sales-online')).toHaveTextContent('₹15')
     expect(screen.getByTestId('sales-cash')).toHaveTextContent('₹30')
     expect(screen.getByTestId('sales-upi')).toHaveTextContent('₹45')
-    expect(screen.getByText('Gel Pen, sold 5')).toBeInTheDocument()
+    expect(screen.getByText('Gel Pen, sold 6')).toBeInTheDocument()
   })
 
   it('loads the chosen day', async () => {
-    vi.mocked(stockApi.getSales).mockResolvedValue([])
+    vi.mocked(stockApi.getSalesReport).mockResolvedValue({ counter_sales: [], online_orders: [] })
     open()
-    await screen.findByText('No counter sales on this day.')
+    await screen.findByText('No sales on this day.')
     fireEvent.change(screen.getByLabelText('Date'), { target: { value: '2026-12-31' } })
-    await vi.waitFor(() => expect(stockApi.getSales).toHaveBeenLastCalledWith('2026-12-31'))
+    await vi.waitFor(() => expect(stockApi.getSalesReport).toHaveBeenLastCalledWith('2026-12-31'))
   })
 })

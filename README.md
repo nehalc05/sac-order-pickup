@@ -21,7 +21,7 @@ A local-first ordering and pickup platform for the SAC campus stationery shop. S
 - Manage product details and prices, with product change history.
 - View inventory, low-stock alerts, and record stock adjustments.
 - Record cash or UPI counter sales. A recorded UPI method is not independently verified by the app.
-- View daily counter-sales totals, payment-method totals, product totals, and transactions. Online orders are not included in this sales page yet.
+- View daily sales totals across paid online orders and counter sales, with cash/UPI breakdowns, product totals, and transactions.
 
 ## Technology
 
@@ -170,7 +170,7 @@ Do not put passwords in shell history, source files, or version control.
 | `/operator/counter-sale` | Record a counter sale |
 | `/operator/products` | Product management and history |
 | `/operator/inventory` | Stock and adjustments |
-| `/operator/sales` | Daily counter-sales summary |
+| `/operator/sales` | Daily online and counter-sales summary |
 
 ## Tests and checks
 
