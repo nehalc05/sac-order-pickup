@@ -1,6 +1,6 @@
 # SAC Order & Pickup: API Contract
 
-Status: FINAL v2.3. Decided and approved by Nehal (Developer 2, backend owner). Changes after this point follow the change process in section 5.
+Status: FINAL v2.4. Decided and approved by Nehal (Developer 2, backend owner). Changes after this point follow the change process in section 5.
 Scope: foundation, authentication, and product catalogue endpoints only.
 
 Changes to this file must be agreed by both developers before the frontend or backend depends on them.
@@ -371,7 +371,7 @@ Success: `200 OK`, with the full cart. If the product is not in the cart, return
 
 Adding or changing a cart item checks current stock for information only. It does not reserve stock, so two students can both hold the last unit in their carts.
 
-Stock is reserved when the student starts checkout (`POST /api/checkout`, section 3c). A reservation holds units for 5 minutes. A cart item that is unavailable at checkout blocks checkout until the student fixes the cart.
+Stock is reserved when the student starts checkout (`POST /api/checkout`, section 3c). A reservation holds units for 10 minutes. A cart item that is unavailable at checkout blocks checkout until the student fixes the cart.
 
 ## 3b. Print jobs
 
@@ -440,7 +440,7 @@ All amounts in this API are rupees as two-decimal strings, such as `"126.00"`. T
 
 ### Stock reservation
 
-A reservation holds a quantity of one product for one order for 5 minutes.
+A reservation holds a quantity of one product for one order for 10 minutes.
 
 - Available stock for a product is `stock_quantity` minus the quantities held by reservations that are not expired and not released.
 - Checkout reserves all items in one database transaction, after locking the product rows. If any item has less available stock than requested, nothing is reserved and checkout is refused.
@@ -463,7 +463,9 @@ Allowed transitions:
 - `pending_payment` to `paid`: a valid verification request, or a `payment.captured` webhook with a matching amount.
 - `pending_payment` to `payment_failed`: a `payment.failed` webhook for this order.
 - `pending_payment` to `cancelled`: a newer checkout by the same student.
-- `pending_payment` to `refund_required`: a `payment.captured` webhook arrives after the hold expired and at least one product no longer has enough stock. Nothing is deducted. An operator resolves it.
+- `pending_payment` to `refund_required`: a payment confirmation arrives when at least one product no longer has enough available stock, including after the hold expired. Nothing is deducted. An operator resolves it.
+- `payment_failed` to `paid`: a late `payment.captured` webhook with a matching amount arrives when enough stock is still available and no print jobs were unlinked when the order failed.
+- `payment_failed` to `refund_required`: a late `payment.captured` webhook with a matching amount arrives for a failed order when at least one product no longer has enough stock, or when print jobs were unlinked when the order failed. Nothing is deducted. An operator resolves it.
 - `paid` to `preparing` to `ready` to `collected`: operator transitions, specified in section 6 when it is written.
 
 Any other transition is rejected with `409 CONFLICT`.
@@ -482,7 +484,7 @@ Success: `201 Created`
     "id": 9,
     "status": "pending_payment",
     "total": "126.00",
-    "reserved_until": "2026-12-30T10:05:00+00:00"
+    "reserved_until": "2026-12-30T10:10:00+00:00"
   },
   "payment": {
     "razorpay_order_id": "order_NXXXXXXXXXXXX",
@@ -535,8 +537,8 @@ Success: `200 OK`
 ```
 
 - If the order is already `paid`, return `200 OK` with the same body. Nothing changes a second time.
-- A valid signature moves the order to `paid` through the same path as the webhook, so whichever arrives first wins and the other changes nothing.
-- If the hold has expired, the verification may still succeed, but the order moves to `paid` only if the stock is still available. Otherwise it moves to `refund_required`, and the response reports that status.
+- A valid signature confirms payment through the same path as the webhook, including the expired-hold and late-capture rules, so whichever arrives first wins and the other changes nothing.
+- If stock is no longer available, or if the order was `payment_failed` and its print jobs were unlinked, the order moves to `refund_required` instead of `paid`. The response reports that status.
 
 Errors:
 - `400 BAD_REQUEST` with `"Payment could not be verified."` for a wrong signature. The order is not changed.
@@ -553,7 +555,7 @@ The header `X-Razorpay-Signature` must equal the HMAC-SHA256 of the raw request 
 - Valid signature: always return `200 OK`, including for events that are ignored, so Razorpay does not retry endlessly.
 
 Handled events:
-- `payment.captured`: find the order by `razorpay_order_id`. If the captured amount does not equal the order's total, do not mark the order paid. Record the event for the operator to review. Otherwise, apply the same rules as verification, including the expired-hold rule.
+- `payment.captured`: find the order by `razorpay_order_id`. If the captured amount does not equal the order's total, do not mark the order paid. Record the event for the operator to review. Otherwise, apply the same rules as verification, including the expired-hold rule. For a late capture of a `payment_failed` order, move it to `paid` only if enough stock is still available and no print jobs were unlinked when it failed; otherwise move it to `refund_required` and deduct nothing.
 - `payment.failed`: if the order is `pending_payment`, move it to `payment_failed` and release its reservations.
 - Any other event: acknowledge with `200 OK` and do nothing.
 
@@ -563,9 +565,11 @@ Idempotency: each Razorpay payment ID is stored once. A repeated event for a pay
 
 When an order becomes `paid`, inside one database transaction:
 1. Lock the affected product rows.
-2. If the reservation is still active, deduct the reserved quantity from `stock_quantity` and release the reservation.
-3. If the reservation has expired, check that enough stock is available. If yes, deduct it. If no, deduct nothing, release the reservation, and set the status to `refund_required`.
+2. Check that enough stock is available for every item, excluding this order's own reservation and counting other unexpired reservations, even if this order's hold is still active. If any item does not have enough, deduct nothing, release this order's reservations, and set the status to `refund_required`.
+3. If stock is available, deduct each item's quantity from `stock_quantity` and release this order's reservations.
 4. Record an inventory transaction for each product with the order ID, empty the student's cart, and set the status to `paid`.
+
+For a late capture of a `payment_failed` order, the order moves to `refund_required` with no deduction if any item no longer has enough stock or if the order's print jobs were unlinked when it failed.
 
 ### GET /api/orders/current
 
