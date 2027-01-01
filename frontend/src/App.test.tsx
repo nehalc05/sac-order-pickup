@@ -3,12 +3,14 @@ import { AxiosError, type AxiosResponse } from 'axios'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
+import * as cartApi from './cart/cartApi'
 import CartProvider from './cart/CartProvider'
 import * as productsApi from './products/productsApi'
 import * as authApi from './auth/authApi'
 import AuthProvider from './auth/AuthProvider'
 
 vi.mock('./auth/authApi')
+vi.mock('./cart/cartApi')
 vi.mock('./products/productsApi')
 
 const apiError = (status: number, code: string, message: string) =>
@@ -49,6 +51,7 @@ const press = (name: string) => fireEvent.click(screen.getByRole('button', { nam
 
 beforeEach(() => {
   vi.resetAllMocks()
+  vi.mocked(cartApi.getCart).mockResolvedValue({ items: [], item_count: 0, total: '0.00' })
   localStorage.clear()
   vi.mocked(productsApi.getProducts).mockResolvedValue({ items: [notebook], page: 1, page_size: 20, total: 1 })
   vi.mocked(authApi.getMe).mockRejectedValue(apiError(401, 'NOT_AUTHENTICATED', 'Not logged in.'))
@@ -121,16 +124,36 @@ describe('theme', () => {
 })
 
 describe('products and cart', () => {
-  it('adds a product, changes the quantity and updates the total', async () => {
+  it('adds a product and shows the totals from the server', async () => {
+    const cartOf = (quantity: number): cartApi.CartData => ({
+      items: quantity
+        ? [{ product_id: 12, name: 'A4 Notebook', unit_price: '55.00', quantity, line_total: `${55 * quantity}.00`, stock_quantity: 2, is_available: true }]
+        : [],
+      item_count: quantity,
+      total: `${55 * quantity}.00`,
+    })
+    vi.mocked(authApi.getMe).mockResolvedValue(session('student'))
+    vi.mocked(cartApi.getCart).mockResolvedValue(cartOf(0))
+    vi.mocked(cartApi.addItem).mockResolvedValue(cartOf(1))
+    vi.mocked(cartApi.updateItem).mockResolvedValue(cartOf(2))
+    vi.mocked(cartApi.removeItem).mockResolvedValue(cartOf(0))
+
     open('/')
-    press(await screen.findByRole('button', { name: 'Add to cart: A4 Notebook' }).then((b) => b.getAttribute('aria-label')!))
+    fireEvent.click(await screen.findByRole('button', { name: 'Add to cart: A4 Notebook' }))
+    await screen.findByText('1 in cart')
     fireEvent.click(screen.getByRole('link', { name: 'Cart' }))
     expect(screen.getByTestId('cart-total')).toHaveTextContent('₹55')
     press('Increase A4 Notebook')
-    expect(screen.getByTestId('cart-total')).toHaveTextContent('₹110')
-    expect(screen.getByRole('button', { name: 'Increase A4 Notebook' })).toBeDisabled()
+    expect(await screen.findByText('₹110', { selector: '[data-testid="cart-total"]' })).toBeInTheDocument()
+    expect(cartApi.updateItem).toHaveBeenCalledWith(12, 2)
     press('Remove A4 Notebook')
-    expect(screen.getByText('Your cart is empty.')).toBeInTheDocument()
+    expect(await screen.findByText('Your cart is empty.')).toBeInTheDocument()
+  })
+
+  it('asks a logged-out visitor to log in before adding', async () => {
+    open('/')
+    expect(await screen.findByRole('link', { name: 'Log in to add' })).toBeInTheDocument()
+    expect(cartApi.addItem).not.toHaveBeenCalled()
   })
 
   it('shows an error with a retry button when products fail to load', async () => {

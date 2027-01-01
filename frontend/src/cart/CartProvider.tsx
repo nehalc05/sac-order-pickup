@@ -1,49 +1,63 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { toPaise } from '../products/money'
-import { CartContext, type Cart, type CartItem } from './context'
+import { readError } from '../api/client'
+import { useAuth } from '../auth/context'
+import * as cartApi from './cartApi'
+import { CartContext, type Cart } from './context'
 
-const KEY = 'sac-cart'
-
-function savedItems(): CartItem[] {
-  try {
-    const saved: unknown = JSON.parse(localStorage.getItem(KEY) ?? '[]')
-    return Array.isArray(saved) ? (saved as CartItem[]) : []
-  } catch {
-    return []
-  }
-}
-
-const clamp = (quantity: number, stock: number) => Math.max(1, Math.min(quantity, stock))
+type State = { userId: number; data?: cartApi.CartData; loadError?: string }
 
 export default function CartProvider({ children }: { children: ReactNode }) {
-  const [items, setItems] = useState<CartItem[]>(savedItems)
+  const { user } = useAuth()
+  const userId = user?.role === 'student' ? user.id : undefined
+  const [state, setState] = useState<State>()
+  const [attempt, setAttempt] = useState(0)
+  const [busy, setBusy] = useState(false)
 
   useEffect(() => {
-    try {
-      localStorage.setItem(KEY, JSON.stringify(items))
-    } catch {
-      // the cart still works for this visit
-    }
-  }, [items])
-
-  const cart: Cart = {
-    items,
-    count: items.reduce((sum, item) => sum + item.quantity, 0),
-    totalPaise: items.reduce((sum, item) => sum + toPaise(item.price) * item.quantity, 0),
-    add: ({ id, name, price, stock_quantity }) => {
-      if (stock_quantity < 1) return
-      setItems((old) => {
-        const existing = old.find((item) => item.id === id)
-        const quantity = clamp((existing?.quantity ?? 0) + 1, stock_quantity)
-        const next = { id, name, price, stock_quantity, quantity }
-        return existing ? old.map((item) => (item.id === id ? next : item)) : [...old, next]
+    if (userId === undefined) return
+    let cancelled = false
+    cartApi
+      .getCart()
+      .then((data) => {
+        if (!cancelled) setState({ userId, data })
       })
+      .catch((error) => {
+        if (!cancelled) setState({ userId, loadError: readError(error).message })
+      })
+    return () => {
+      cancelled = true
+      // never show one login's cart to the next
+      setState(undefined)
+    }
+  }, [userId, attempt])
+
+  async function change(request: () => Promise<cartApi.CartData>) {
+    if (userId === undefined) return
+    setBusy(true)
+    try {
+      const data = await request()
+      setState({ userId, data })
+    } catch (error) {
+      // the item may have changed elsewhere, so reload the cart
+      if (readError(error).code === 'NOT_FOUND') setAttempt((n) => n + 1)
+      throw error
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const current = state && state.userId === userId ? state : undefined
+  const cart: Cart = {
+    data: current?.data,
+    loadError: current?.loadError,
+    retry: () => {
+      setState(undefined)
+      setAttempt((n) => n + 1)
     },
-    setQuantity: (id, quantity) =>
-      setItems((old) =>
-        old.map((item) => (item.id === id ? { ...item, quantity: clamp(quantity, item.stock_quantity) } : item)),
-      ),
-    remove: (id) => setItems((old) => old.filter((item) => item.id !== id)),
+    busy,
+    add: (id) => change(() => cartApi.addItem(id, 1)),
+    setQuantity: (id, quantity) => change(() => cartApi.updateItem(id, quantity)),
+    remove: (id) => change(() => cartApi.removeItem(id)),
   }
 
   return <CartContext.Provider value={cart}>{children}</CartContext.Provider>
