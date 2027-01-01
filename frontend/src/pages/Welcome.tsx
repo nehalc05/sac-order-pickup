@@ -6,7 +6,7 @@ export default function Welcome() {
   return (
     <main className="mx-auto flex min-h-dvh max-w-3xl flex-col p-4">
       <header className="flex items-center justify-between gap-3">
-        <Link to="/welcome" className="font-display text-xl font-bold">SAC Order &amp; Pickup</Link>
+        <Link to="/" className="font-display text-xl font-bold">SAC Order &amp; Pickup</Link>
         <ThemeToggle />
       </header>
 
@@ -52,7 +52,7 @@ export default function Welcome() {
       </section>
 
       <footer className="text-center text-sm text-muted">
-        <Link to="/" className="underline">Browse the student shop</Link>
+        <Link to="/shop" className="underline">Browse the student shop</Link>
       </footer>
     </main>
   )

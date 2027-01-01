@@ -10,6 +10,7 @@
   --line: #f3d3d9;
   --brand: linear-gradient(135deg, #ff7aa2, #ffb38a);
   --on-brand: #3a1620;
+  --danger: #b00020;
   --soft: linear-gradient(135deg, #ffe3ec, #ffe9dc);
 }
 
@@ -22,6 +23,7 @@
   --line: #56343e;
   --brand: linear-gradient(135deg, #ff8fb0, #ffc09b);
   --on-brand: #2b0d15;
+  --danger: #ff9b9b;
   --soft: linear-gradient(135deg, #6b2840, #6b3a2a);
 }
 
@@ -31,12 +33,26 @@
   --color-ink: var(--ink);
   --color-muted: var(--muted);
   --color-line: var(--line);
+  --color-danger: var(--danger);
   --font-sans: "Manrope", system-ui, sans-serif;
   --font-display: "Outfit", system-ui, sans-serif;
 }
 
 body {
   @apply bg-bg font-sans text-ink;
+}
+
+.page-transition {
+  animation: page-fade-in 350ms ease-in-out both;
+}
+
+@keyframes page-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
 }
 
 h1,
@@ -65,4 +81,36 @@ h3 {
 
 @utility card {
   @apply rounded-xl border border-line bg-surface p-4;
+}
+
+/* Bold and vibrant */
+h1 { text-transform: uppercase; letter-spacing: -0.01em; }
+
+.card {
+  border: 3px solid var(--ink);
+  border-radius: 0.6rem;
+  box-shadow: 5px 5px 0 var(--ink);
+}
+
+.btn, .btn-primary {
+  border-radius: 0.4rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform 0.1s, box-shadow 0.1s;
+}
+.btn-primary {
+  border: 3px solid var(--ink);
+  box-shadow: 4px 4px 0 var(--ink);
+}
+.btn-primary:not(:disabled):hover { transform: translate(-1px, -1px); box-shadow: 6px 6px 0 var(--ink); }
+.btn-primary:not(:disabled):active { transform: translate(3px, 3px); box-shadow: 1px 1px 0 var(--ink); }
+.btn:disabled, .btn-primary:disabled { cursor: not-allowed; }
+
+input:not([type="checkbox"], [type="radio"]), select, textarea { border: 2px solid var(--ink); border-radius: 0.4rem; }
+input[type="checkbox"], input[type="radio"] { accent-color: #e0527d; width: 1.1rem; height: 1.1rem; }
+:focus-visible { outline: 3px solid #e0527d; outline-offset: 2px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .btn, .btn-primary { transition: none; }
+  .page-transition { animation: none; }
 }

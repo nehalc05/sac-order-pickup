@@ -1,92 +1,58 @@
 import { Route, Routes } from 'react-router-dom'
+import RequireRole from './auth/RequireRole'
+import PageTransition from './components/PageTransition'
 import OperatorLayout from './layouts/OperatorLayout'
 import StudentLayout from './layouts/StudentLayout'
-import RequireAuth from './auth/RequireAuth'
-import Cart from './pages/Cart'
-import CounterSale from './pages/CounterSale'
-import OperatorChangePassword from './pages/OperatorChangePassword'
-import OperatorInventory from './pages/OperatorInventory'
-import OperatorLogin from './pages/OperatorLogin'
-import OperatorOrderDetail from './pages/OperatorOrderDetail'
-import OperatorProducts from './pages/OperatorProducts'
-import OperatorQueue from './pages/OperatorQueue'
-import OrderStatus from './pages/OrderStatus'
+import CartPage from './pages/CartPage'
+import CheckoutPage from './pages/CheckoutPage'
+import CounterSalePage from './pages/CounterSalePage'
+import InventoryPage from './pages/InventoryPage'
+import ChangePasswordPage from './pages/ChangePasswordPage'
+import LoginPage from './pages/LoginPage'
+import ManageProductsPage from './pages/ManageProductsPage'
+import OperatorLoginPage from './pages/OperatorLoginPage'
+import OperatorOrderPage from './pages/OperatorOrderPage'
+import OrderPage from './pages/OrderPage'
 import Placeholder from './pages/Placeholder'
-import ProductDetail from './pages/ProductDetail'
-import Products from './pages/Products'
-import Sales from './pages/Sales'
-import StudentEntry from './pages/StudentEntry'
-import Upload from './pages/Upload'
+import ProductPage from './pages/ProductPage'
+import ProductsPage from './pages/ProductsPage'
+import QueuePage from './pages/QueuePage'
+import SalesPage from './pages/SalesPage'
+import UploadPage from './pages/UploadPage'
 import Welcome from './pages/Welcome'
 
 export default function App() {
   return (
     <Routes>
-      <Route path="welcome" element={<Welcome />} />
+      <Route index element={<PageTransition><Welcome /></PageTransition>} />
+      <Route path="welcome" element={<PageTransition><Welcome /></PageTransition>} />
 
-      <Route element={<StudentLayout />}>
-        <Route index element={<Products />} />
-        <Route path="products/:id" element={<ProductDetail />} />
-        <Route
-          path="cart"
-          element={
-            <RequireAuth role="student">
-              <Cart />
-            </RequireAuth>
-          }
-        />
-        <Route
-          path="upload"
-          element={
-            <RequireAuth role="student">
-              <Upload />
-            </RequireAuth>
-          }
-        />
-        <Route
-          path="orders/current"
-          element={
-            <RequireAuth role="student">
-              <OrderStatus current />
-            </RequireAuth>
-          }
-        />
-        <Route
-          path="orders/:id"
-          element={
-            <RequireAuth role="student">
-              <OrderStatus />
-            </RequireAuth>
-          }
-        />
-        <Route path="login" element={<StudentEntry mode="login" />} />
-        <Route path="register" element={<StudentEntry mode="register" />} />
+      <Route path="/" element={<StudentLayout />}>
+        <Route path="shop" element={<ProductsPage />} />
+        <Route path="products/:id" element={<ProductPage />} />
+        <Route path="cart" element={<CartPage />} />
+        <Route element={<RequireRole role="student" />}>
+          <Route path="upload" element={<UploadPage />} />
+          <Route path="checkout" element={<CheckoutPage />} />
+          <Route path="orders/current" element={<OrderPage />} />
+          <Route path="orders/:id" element={<OrderPage />} />
+        </Route>
+        <Route path="login" element={<LoginPage />} />
+        <Route path="register" element={<LoginPage />} />
         <Route path="*" element={<Placeholder title="Page not found" />} />
       </Route>
 
-      <Route path="operator/login" element={<OperatorLogin />} />
-      <Route
-        path="operator/change-password"
-        element={
-          <RequireAuth role="operator">
-            <OperatorChangePassword />
-          </RequireAuth>
-        }
-      />
-      <Route
-        path="operator"
-        element={
-          <RequireAuth role="operator">
-            <OperatorLayout />
-          </RequireAuth>
-        }
-      >
-        <Route index element={<OperatorQueue />} />
-        <Route path="orders/:id" element={<OperatorOrderDetail />} />
-        <Route path="counter-sale" element={<CounterSale />} />
-        <Route path="products" element={<OperatorProducts />} />
-        <Route path="inventory" element={<OperatorInventory />} />
-        <Route path="sales" element={<Sales />} />
+      <Route path="operator/login" element={<main className="p-4"><PageTransition><OperatorLoginPage /></PageTransition></main>} />
+      <Route element={<RequireRole role="operator" />}>
+        <Route path="operator/change-password" element={<main className="p-4"><PageTransition><ChangePasswordPage /></PageTransition></main>} />
+        <Route path="operator" element={<OperatorLayout />}>
+          <Route index element={<QueuePage />} />
+          <Route path="orders/:id" element={<OperatorOrderPage />} />
+          <Route path="counter-sale" element={<CounterSalePage />} />
+          <Route path="products" element={<ManageProductsPage />} />
+          <Route path="inventory" element={<InventoryPage />} />
+          <Route path="sales" element={<SalesPage />} />
+        </Route>
       </Route>
     </Routes>
   )

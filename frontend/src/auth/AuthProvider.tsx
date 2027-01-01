@@ -1,91 +1,68 @@
-import { useEffect, useState } from 'react'
-import type { ReactNode } from 'react'
-import {
-  changePassword as apiChangePassword,
-  fetchMe,
-  loginOperator as apiLoginOperator,
-  logout as apiLogout,
-  verifyOtp,
-} from '../api/client'
-import type { ApiUser, MeResponse } from '../api/client'
-import { AuthContext } from './AuthContext'
-import type { AuthState } from './AuthContext'
+import { useEffect, useState, type ReactNode } from 'react'
+import { readError, setCsrfToken, setSessionExpiredHandler } from '../api/client'
+import * as authApi from './authApi'
+import { AuthContext, type Auth } from './context'
 
 export default function AuthProvider({ children }: { children: ReactNode }) {
-  const [user, setUser] = useState<ApiUser | null>(null)
-  const [mustChangePassword, setMustChangePassword] = useState(false)
-  const [loading, setLoading] = useState(true)
+  const [user, setUser] = useState<authApi.User | null>(null)
+  const [status, setStatus] = useState<Auth['status']>('loading')
+  const [attempt, setAttempt] = useState(0)
+  const [mustChangePassword, setMustChange] = useState(false)
 
-  async function refresh() {
-    try {
-      const me = await fetchMe()
-      setUser(me.user)
-      setMustChangePassword(me.must_change_password)
-    } catch {
-      setUser(null)
-      setMustChangePassword(false)
-    }
+  function start(session: authApi.Session) {
+    setCsrfToken(session.csrf_token)
+    setUser(session.user)
+    setMustChange(session.must_change_password ?? false)
+    setStatus('ready')
+    return session.user
+  }
+
+  function end() {
+    setCsrfToken(null)
+    setUser(null)
+    setMustChange(false)
   }
 
   useEffect(() => {
-    let active = true
-    async function load() {
-      try {
-        const me = await fetchMe()
-        if (active) {
-          setUser(me.user)
-          setMustChangePassword(me.must_change_password)
-        }
-      } catch {
-        if (active) {
-          setUser(null)
-          setMustChangePassword(false)
-        }
-      } finally {
-        if (active) setLoading(false)
-      }
-    }
-    void load()
-    return () => {
-      active = false
-    }
-  }, [])
-
-  const value: AuthState = {
-    user,
-    mustChangePassword,
-    loading,
-    async studentLogin(email: string, code: string) {
-      const auth = await verifyOtp(email, code)
-      setUser(auth.user)
-      setMustChangePassword(false)
-    },
-    async operatorLogin(email: string, password: string): Promise<MeResponse> {
-      await apiLoginOperator(email, password)
-      const me = await fetchMe()
-      setUser(me.user)
-      setMustChangePassword(me.must_change_password)
-      return me
-    },
-    async changePassword(currentPassword: string, newPassword: string) {
-      await apiChangePassword({
-        current_password: currentPassword,
-        new_password: newPassword,
+    setSessionExpiredHandler(end)
+    let cancelled = false
+    authApi
+      .getMe()
+      .then((session) => {
+        if (!cancelled) start(session)
       })
-      const me = await fetchMe()
-      setUser(me.user)
-      setMustChangePassword(me.must_change_password)
+      .catch((error) => {
+        if (!cancelled) setStatus(readError(error).code === 'NOT_AUTHENTICATED' ? 'ready' : 'error')
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [attempt])
+
+  const auth: Auth = {
+    user,
+    status,
+    mustChangePassword,
+    login: async (input) => {
+      const session = await authApi.login(input)
+      setCsrfToken(session.csrf_token)
+      // only /auth/me says whether the operator must change their password
+      return start(await authApi.getMe())
     },
-    async signOut() {
-      try {
-        await apiLogout()
-      } finally {
-        setUser(null)
-        setMustChangePassword(false)
-      }
+    verifyOtp: async (input) => start(await authApi.verifyOtp(input)),
+    changePassword: async (input) => {
+      await authApi.changePassword(input)
+      setMustChange(false)
     },
-    refresh,
+    logout: async () => {
+      await authApi.logout()
+      end()
+    },
+    retry: () => {
+      setStatus('loading')
+      setAttempt((n) => n + 1)
+    },
   }
 
-  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
+  return <AuthContext.Provider value={auth}>{children}</AuthContext.Provider>
 }
