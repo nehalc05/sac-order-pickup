@@ -23,6 +23,7 @@ export default function App() {
         <Route element={<RequireRole role="student" />}>
           <Route path="upload" element={<UploadPage />} />
           <Route path="checkout" element={<CheckoutPage />} />
+          <Route path="orders/current" element={<OrderPage />} />
           <Route path="orders/:id" element={<OrderPage />} />
         </Route>
         <Route path="login" element={<LoginPage />} />

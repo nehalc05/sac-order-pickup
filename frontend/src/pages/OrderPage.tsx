@@ -2,12 +2,15 @@ import { useEffect, useState } from 'react'
 import { Link, useLocation, useParams } from 'react-router-dom'
 import { readError } from '../api/client'
 import { useCart } from '../cart/context'
-import { getOrder, type Order, type OrderStatus } from '../checkout/checkoutApi'
+import { getCurrentOrder, getOrder, type Order, type OrderStatus } from '../checkout/checkoutApi'
 import LoadState from '../components/LoadState'
 import { formatPrice } from '../products/money'
 
 const POLL_MS = 2000
 const MAX_READS = 15
+// How often to look for a new status while the shop is working on the order
+const REFRESH_MS = 15000
+const active: OrderStatus[] = ['paid', 'preparing', 'ready']
 
 const messages: Record<OrderStatus, string> = {
   pending_payment: 'Waiting for payment.',
@@ -30,24 +33,42 @@ export default function OrderPage() {
   const [error, setError] = useState('')
   const [reads, setReads] = useState(0)
   const [attempt, setAttempt] = useState(0)
+  // No id means the student's current order
+  const [none, setNone] = useState(false)
 
   useEffect(() => {
     let cancelled = false
     let timer: ReturnType<typeof setTimeout>
     let count = 0
+    let cartReloaded = false
+    let last: Order | undefined
 
     async function read() {
       try {
-        const next = await getOrder(Number(id))
+        const next = id ? await getOrder(Number(id)) : await getCurrentOrder()
         if (cancelled) return
         count += 1
+        last = next
         setOrder(next)
+        setNone(false)
         setReads(count)
         setError('')
-        if (justPaid && next.status === 'paid') reloadCart() // the backend has emptied it
+        if (justPaid && next.status === 'paid' && !cartReloaded) {
+          cartReloaded = true
+          reloadCart() // the backend has emptied it
+        }
         if (justPaid && next.status === 'pending_payment' && count < MAX_READS) timer = setTimeout(read, POLL_MS)
+        else if (active.includes(next.status)) timer = setTimeout(read, REFRESH_MS)
       } catch (e) {
-        if (!cancelled) setError(readError(e).message)
+        if (cancelled) return
+        const { code, message } = readError(e)
+        if (!id && code === 'NOT_FOUND') {
+          setNone(true)
+          return
+        }
+        setError(message)
+        // keep watching an order that was already on screen
+        if (last && active.includes(last.status)) timer = setTimeout(read, REFRESH_MS)
       }
     }
 
@@ -62,11 +83,24 @@ export default function OrderPage() {
 
   const checkAgain = () => {
     setError('')
+    setNone(false)
     setReads(0)
     setAttempt((n) => n + 1)
   }
 
-  const current = order && order.id === Number(id) ? order : undefined
+  if (!id && none) {
+    return (
+      <section className="flex flex-col gap-4">
+        <h1 className="text-3xl">My order</h1>
+        <div className="card bg-soft flex flex-col items-start gap-3">
+          <p>You have no current order.</p>
+          <Link to="/" className="btn-primary">Browse products</Link>
+        </div>
+      </section>
+    )
+  }
+
+  const current = order && (!id || order.id === Number(id)) ? order : undefined
   if (!current) return <LoadState error={error} retry={checkAgain} />
 
   const pending = current.status === 'pending_payment'

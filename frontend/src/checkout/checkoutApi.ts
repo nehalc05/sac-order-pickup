@@ -37,3 +37,4 @@ export const verifyPayment = async (result: PaymentResult) => {
   await api.post('/payments/verify', result)
 }
 export const getOrder = async (id: number) => (await api.get<Order>(`/orders/${id}`)).data
+export const getCurrentOrder = async () => (await api.get<Order>('/orders/current')).data
