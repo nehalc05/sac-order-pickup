@@ -199,10 +199,17 @@ Backend tests require PostgreSQL and mock external payment/mail delivery. Fronte
 - Migrations are applied with Alembic. Do not delete the PostgreSQL volume to reset data unless that data loss is intentional.
 - Counter sales and stock adjustments change inventory; the sales summary itself is read-only.
 
-## Documentation and known limits
+## Documentation
 
 - [API contract](docs/API_CONTRACT.md) — endpoints, auth, validation, payment and inventory behavior.
 - [Frontend overview](docs/FRONTEND.md) — routes and frontend architecture.
 - [Frontend guide](docs/FRONTEND_GUIDE.md) — frontend usage and local setup.
 
-Current limitations: the sales page summarizes counter sales only; there is no dedicated categories endpoint; and there is no student order-history endpoint beyond the current order.
+## Limitations
+
+- **Payments:** Razorpay test mode only. Refunds for late payments are tested with mocks, not a real test-mode refund.
+- **Email:** OTP codes are sent by Gmail SMTP on a laptop. Hosted backends like Render block SMTP, so they need an HTTPS email provider.
+- **Orders:** The pickup time is a fixed 15 minutes after payment. Students see only their current order.
+- **Operators:** Created from the command line only. No admin screen.
+- **Storage:** Uploaded PDFs are kept on the local disk, so hosted storage may be temporary.
+- **Deployment:** Runs on a laptop for the demo. Not deployed publicly yet.
