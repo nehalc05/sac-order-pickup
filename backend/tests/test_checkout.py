@@ -76,6 +76,18 @@ def fake_razorpay(monkeypatch):
     return calls
 
 
+@pytest.fixture(autouse=True)
+def fake_refund(monkeypatch):
+    calls = []
+
+    def fake_refund_payment(payment_id, amount_paise):
+        calls.append((payment_id, amount_paise))
+        return True
+
+    monkeypatch.setattr(services, "refund_payment", fake_refund_payment)
+    return calls
+
+
 @pytest.fixture
 def client():
     return TestClient(app)
@@ -562,42 +574,6 @@ def test_reservation_uses_same_ten_minute_expiry():
         assert services.active_reserved_qty(db, product_id, order.reserved_until) == 0
 
 
-@pytest.mark.parametrize("stock_available", [True, False])
-def test_failed_then_captured_reconciles_without_using_other_students_hold(stock_available):
-    product_id = make_product(price="10.00", stock=1)
-    student, csrf = register()
-    assert add_to_cart(student, csrf, product_id, 1).status_code == 200
-    checkout = do_checkout(student, csrf)
-    order_id = checkout.json()["order"]["id"]
-    rp_id = checkout.json()["payment"]["razorpay_order_id"]
-    client = TestClient(app)
-    failed = {"event": "payment.failed", "payload": {"payment": {"entity": {"order_id": rp_id}}}}
-    assert webhook(client, failed).status_code == 200
-    with TestSessionLocal() as db:
-        assert db.get(Order, order_id).status == "payment_failed"
-
-    other_order_id = None
-    if not stock_available:
-        other, other_csrf = register("other@example.com")
-        assert add_to_cart(other, other_csrf, product_id, 1).status_code == 200
-        other_order_id = do_checkout(other, other_csrf).json()["order"]["id"]
-
-    event = captured_event(rp_id, "pay_late", 1000)
-    assert webhook(client, event).status_code == 200
-    assert webhook(client, event).status_code == 200
-    with TestSessionLocal() as db:
-        order = db.get(Order, order_id)
-        assert order.status == ("paid" if stock_available else "refund_required")
-        assert (order.paid_at is not None) == stock_available
-        assert db.get(Product, product_id).stock_quantity == (0 if stock_available else 1)
-        assert db.query(InventoryTransaction).filter_by(order_id=order_id).count() == int(stock_available)
-        assert db.query(PaymentRecord).filter_by(razorpay_payment_id="pay_late").one().note == "captured"
-        assert db.query(CartItem).filter_by(user_id=order.user_id, product_id=product_id).count() == int(not stock_available)
-        if other_order_id is not None:
-            assert db.get(Order, other_order_id).status == "pending_payment"
-            assert db.query(Reservation).filter_by(order_id=other_order_id).one().released_at is None
-
-
 def test_concurrent_captured_webhooks_deduct_once():
     product_id = make_product(price="10.00", stock=5)
     student, csrf = register()
@@ -623,30 +599,7 @@ def test_concurrent_captured_webhooks_deduct_once():
         assert db.query(InventoryTransaction).filter_by(order_id=order_id).count() == 1
 
 
-def test_replayed_legacy_ignored_capture_reconciles_once():
-    product_id = make_product(price="10.00", stock=5)
-    student, csrf = register()
-    assert add_to_cart(student, csrf, product_id, 2).status_code == 200
-    checkout = do_checkout(student, csrf)
-    order_id = checkout.json()["order"]["id"]
-    rp_id = checkout.json()["payment"]["razorpay_order_id"]
-    with TestSessionLocal() as db:
-        services.fail_order(db, db.get(Order, order_id), datetime.now(timezone.utc))
-        db.add(PaymentRecord(order_id=order_id, razorpay_payment_id="pay_legacy",
-                             amount_paise=2000, note="ignored_in_payment_failed"))
-        db.commit()
-    event = captured_event(rp_id, "pay_legacy", 2000)
-    client = TestClient(app)
-    assert webhook(client, event).status_code == 200
-    assert webhook(client, event).status_code == 200
-    with TestSessionLocal() as db:
-        assert db.get(Order, order_id).status == "paid"
-        assert db.get(Product, product_id).stock_quantity == 3
-        assert db.query(PaymentRecord).filter_by(razorpay_payment_id="pay_legacy").one().note == "captured"
-        assert db.query(InventoryTransaction).filter_by(order_id=order_id).count() == 1
-
-
-def test_late_capture_with_unlinked_print_work_requires_refund():
+def test_late_capture_with_unlinked_print_work_is_refunded(fake_refund):
     product_id = make_product(price="10.00", stock=5)
     student, csrf = register()
     create_print_job(user_id_for(), charge="16.00")
@@ -659,10 +612,11 @@ def test_late_capture_with_unlinked_print_work_requires_refund():
     assert webhook(client, failed).status_code == 200
     assert webhook(client, captured_event(rp_id, "pay_print_late", 2600)).status_code == 200
     with TestSessionLocal() as db:
-        assert db.get(Order, order_id).status == "refund_required"
+        assert db.get(Order, order_id).status == "payment_failed"
         assert db.get(Product, product_id).stock_quantity == 5
         assert db.query(InventoryTransaction).filter_by(order_id=order_id).count() == 0
-        assert db.query(PaymentRecord).filter_by(razorpay_payment_id="pay_print_late").one().note == "captured"
+        assert db.query(PaymentRecord).filter_by(razorpay_payment_id="pay_print_late").one().note == "auto_refunded"
+    assert fake_refund == [("pay_print_late", 2600)]
 
 
 def test_capture_after_stock_adjustment_does_not_make_stock_negative():
@@ -748,6 +702,226 @@ def test_expired_hold_with_stock_taken_goes_refund_required_and_keeps_stock():
         ).all()
         assert second_reservations
         assert all(r.released_at is None for r in second_reservations)
+
+
+def test_late_capture_for_payment_failed_is_refunded_and_order_unchanged(fake_refund):
+    product_id = make_product(price="10.00", stock=5)
+    student, csrf = register()
+    assert add_to_cart(student, csrf, product_id, 1).status_code == 200
+    checkout = do_checkout(student, csrf)
+    order_id = checkout.json()["order"]["id"]
+    rp_id = checkout.json()["payment"]["razorpay_order_id"]
+    client = TestClient(app)
+    failed = {"event": "payment.failed", "payload": {"payment": {"entity": {"order_id": rp_id}}}}
+    assert webhook(client, failed).status_code == 200
+
+    assert webhook(client, captured_event(rp_id, "pay_late_failed", 1000)).status_code == 200
+
+    with TestSessionLocal() as db:
+        order = db.get(Order, order_id)
+        assert order.status == "payment_failed"
+        assert order.paid_at is None
+        assert db.get(Product, product_id).stock_quantity == 5
+        assert db.query(InventoryTransaction).filter_by(order_id=order_id).count() == 0
+        assert db.query(CartItem).filter_by(user_id=order.user_id, product_id=product_id).count() == 1
+        record = db.query(PaymentRecord).filter_by(razorpay_payment_id="pay_late_failed").one()
+        assert record.note == "auto_refunded"
+        assert record.amount_paise == 1000
+    assert fake_refund == [("pay_late_failed", 1000)]
+
+
+def test_capture_for_paid_order_is_refunded_without_second_stock_deduction(fake_refund):
+    product_id = make_product(price="10.00", stock=5)
+    student, csrf = register()
+    assert add_to_cart(student, csrf, product_id, 2).status_code == 200
+    checkout = do_checkout(student, csrf)
+    order_id = checkout.json()["order"]["id"]
+    rp_id = checkout.json()["payment"]["razorpay_order_id"]
+    client = TestClient(app)
+    assert webhook(client, captured_event(rp_id, "pay_paid_first", 2000)).status_code == 200
+    assert webhook(client, captured_event(rp_id, "pay_paid_second", 2000)).status_code == 200
+
+    with TestSessionLocal() as db:
+        assert db.get(Order, order_id).status == "paid"
+        assert db.get(Product, product_id).stock_quantity == 3
+        assert db.query(InventoryTransaction).filter_by(order_id=order_id).count() == 1
+        assert db.query(PaymentRecord).filter_by(razorpay_payment_id="pay_paid_first").one().note == "captured"
+        record = db.query(PaymentRecord).filter_by(razorpay_payment_id="pay_paid_second").one()
+        assert record.note == "auto_refunded"
+        assert record.amount_paise == 2000
+    assert fake_refund == [("pay_paid_second", 2000)]
+
+
+def test_amount_mismatch_is_refunded_and_recorded(fake_refund):
+    product_id = make_product(price="55.00", stock=5)
+    student, csrf = register()
+    assert add_to_cart(student, csrf, product_id, 2).status_code == 200
+    checkout = do_checkout(student, csrf)
+    order_id = checkout.json()["order"]["id"]
+    rp_id = checkout.json()["payment"]["razorpay_order_id"]
+    client = TestClient(app)
+    assert webhook(client, captured_event(rp_id, "pay_short_refund", 10000)).status_code == 200
+
+    with TestSessionLocal() as db:
+        assert db.get(Order, order_id).status == "pending_payment"
+        assert db.get(Product, product_id).stock_quantity == 5
+        record = db.query(PaymentRecord).filter_by(razorpay_payment_id="pay_short_refund").one()
+        assert record.note == "amount_mismatch"
+        assert record.amount_paise == 10000
+    assert fake_refund == [("pay_short_refund", 10000)]
+
+
+def test_capture_for_refund_required_is_recorded_without_refund(fake_refund):
+    product_id = make_product(price="10.00", stock=1)
+    first, first_csrf = register("first@example.com")
+    second, second_csrf = register("second@example.com")
+    assert add_to_cart(first, first_csrf, product_id, 1).status_code == 200
+    first_checkout = do_checkout(first, first_csrf)
+    first_order_id = first_checkout.json()["order"]["id"]
+    first_rp_id = first_checkout.json()["payment"]["razorpay_order_id"]
+
+    past = datetime.now(timezone.utc) - timedelta(minutes=1)
+    with TestSessionLocal() as db:
+        order = db.get(Order, first_order_id)
+        order.reserved_until = past
+        for reservation in db.query(Reservation).filter_by(order_id=first_order_id).all():
+            reservation.expires_at = past
+        db.commit()
+    assert add_to_cart(second, second_csrf, product_id, 1).status_code == 200
+    assert do_checkout(second, second_csrf).status_code == 201
+
+    client = TestClient(app)
+    assert webhook(client, captured_event(first_rp_id, "pay_first_expired", 1000)).status_code == 200
+    with TestSessionLocal() as db:
+        assert db.get(Order, first_order_id).status == "refund_required"
+        assert db.query(PaymentRecord).filter_by(razorpay_payment_id="pay_first_expired").one().note == "captured"
+
+    assert webhook(client, captured_event(first_rp_id, "pay_refund_state", 1000)).status_code == 200
+    with TestSessionLocal() as db:
+        assert db.get(Order, first_order_id).status == "refund_required"
+        assert db.get(Product, product_id).stock_quantity == 1
+        record = db.query(PaymentRecord).filter_by(razorpay_payment_id="pay_refund_state").one()
+        assert record.note == "ignored_in_refund_required"
+        assert record.amount_paise == 1000
+    assert fake_refund == []
+
+
+def test_refund_failure_records_auto_refund_failed_and_leaves_order_unchanged(fake_refund, monkeypatch):
+    product_id = make_product(price="10.00", stock=5)
+    student, csrf = register()
+    assert add_to_cart(student, csrf, product_id, 1).status_code == 200
+    checkout = do_checkout(student, csrf)
+    order_id = checkout.json()["order"]["id"]
+    rp_id = checkout.json()["payment"]["razorpay_order_id"]
+    client = TestClient(app)
+    failed = {"event": "payment.failed", "payload": {"payment": {"entity": {"order_id": rp_id}}}}
+    assert webhook(client, failed).status_code == 200
+
+    def reject_refund(payment_id, amount_paise):
+        fake_refund.append((payment_id, amount_paise))
+        return False
+
+    monkeypatch.setattr(services, "refund_payment", reject_refund)
+    assert webhook(client, captured_event(rp_id, "pay_refund_rejected", 1000)).status_code == 200
+
+    with TestSessionLocal() as db:
+        order = db.get(Order, order_id)
+        assert order.status == "payment_failed"
+        assert order.paid_at is None
+        assert db.get(Product, product_id).stock_quantity == 5
+        assert db.query(InventoryTransaction).filter_by(order_id=order_id).count() == 0
+        record = db.query(PaymentRecord).filter_by(razorpay_payment_id="pay_refund_rejected").one()
+        assert record.note == "auto_refund_failed"
+        assert record.amount_paise == 1000
+    assert fake_refund == [("pay_refund_rejected", 1000)]
+
+
+def test_same_payment_captured_twice_is_refunded_only_once(fake_refund):
+    product_id = make_product(price="10.00", stock=5)
+    student, csrf = register()
+    assert add_to_cart(student, csrf, product_id, 1).status_code == 200
+    checkout = do_checkout(student, csrf)
+    order_id = checkout.json()["order"]["id"]
+    rp_id = checkout.json()["payment"]["razorpay_order_id"]
+    client = TestClient(app)
+    assert webhook(client, captured_event(rp_id, "pay_original_paid", 1000)).status_code == 200
+    late_event = captured_event(rp_id, "pay_refund_once", 1000)
+    assert webhook(client, late_event).status_code == 200
+    assert webhook(client, late_event).status_code == 200
+
+    with TestSessionLocal() as db:
+        assert db.get(Order, order_id).status == "paid"
+        assert db.get(Product, product_id).stock_quantity == 4
+        assert db.query(InventoryTransaction).filter_by(order_id=order_id).count() == 1
+        assert db.query(PaymentRecord).filter_by(razorpay_payment_id="pay_refund_once").count() == 1
+        record = db.query(PaymentRecord).filter_by(razorpay_payment_id="pay_refund_once").one()
+        assert record.note == "auto_refunded"
+    assert fake_refund == [("pay_refund_once", 1000)]
+
+
+def test_pending_payment_expired_hold_with_free_stock_becomes_paid(fake_refund):
+    product_id = make_product(price="10.00", stock=5)
+    student, csrf = register()
+    assert add_to_cart(student, csrf, product_id, 2).status_code == 200
+    checkout = do_checkout(student, csrf)
+    order_id = checkout.json()["order"]["id"]
+    rp_id = checkout.json()["payment"]["razorpay_order_id"]
+    past = datetime.now(timezone.utc) - timedelta(minutes=1)
+    with TestSessionLocal() as db:
+        order = db.get(Order, order_id)
+        order.reserved_until = past
+        for reservation in db.query(Reservation).filter_by(order_id=order_id).all():
+            reservation.expires_at = past
+        db.commit()
+
+    assert webhook(TestClient(app), captured_event(rp_id, "pay_expired_free_hook", 2000)).status_code == 200
+
+    with TestSessionLocal() as db:
+        order = db.get(Order, order_id)
+        assert order.status == "paid"
+        assert order.paid_at is not None
+        assert db.get(Product, product_id).stock_quantity == 3
+        assert db.query(CartItem).filter_by(user_id=order.user_id, product_id=product_id).count() == 0
+        assert db.query(InventoryTransaction).filter_by(order_id=order_id).count() == 1
+        assert db.query(PaymentRecord).filter_by(razorpay_payment_id="pay_expired_free_hook").one().note == "captured"
+        reservations = db.query(Reservation).filter_by(order_id=order_id).all()
+        assert all(r.released_at is not None for r in reservations)
+    assert fake_refund == []
+
+
+def test_pending_payment_expired_hold_without_free_stock_goes_refund_required_no_refund(fake_refund):
+    product_id = make_product(price="10.00", stock=1)
+    first, first_csrf = register("first@example.com")
+    second, second_csrf = register("second@example.com")
+    assert add_to_cart(first, first_csrf, product_id, 1).status_code == 200
+    first_checkout = do_checkout(first, first_csrf)
+    first_order_id = first_checkout.json()["order"]["id"]
+    first_rp_id = first_checkout.json()["payment"]["razorpay_order_id"]
+    past = datetime.now(timezone.utc) - timedelta(minutes=1)
+    with TestSessionLocal() as db:
+        order = db.get(Order, first_order_id)
+        order.reserved_until = past
+        for reservation in db.query(Reservation).filter_by(order_id=first_order_id).all():
+            reservation.expires_at = past
+        db.commit()
+    assert add_to_cart(second, second_csrf, product_id, 1).status_code == 200
+    second_checkout = do_checkout(second, second_csrf)
+    second_order_id = second_checkout.json()["order"]["id"]
+
+    assert webhook(TestClient(app), captured_event(first_rp_id, "pay_expired_taken_hook", 1000)).status_code == 200
+
+    with TestSessionLocal() as db:
+        assert db.get(Order, first_order_id).status == "refund_required"
+        assert db.get(Order, second_order_id).status == "pending_payment"
+        assert db.get(Product, product_id).stock_quantity == 1
+        assert db.query(InventoryTransaction).filter_by(order_id=first_order_id).count() == 0
+        assert db.query(PaymentRecord).filter_by(razorpay_payment_id="pay_expired_taken_hook").one().note == "captured"
+        reservations = db.query(Reservation).filter_by(order_id=first_order_id).all()
+        assert all(r.released_at is not None for r in reservations)
+        second_reservations = db.query(Reservation).filter_by(order_id=second_order_id).all()
+        assert second_reservations
+        assert all(r.released_at is None for r in second_reservations)
+    assert fake_refund == []
 
 
 def test_delete_print_job_linked_to_pending_order_returns_409():

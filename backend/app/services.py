@@ -64,6 +64,18 @@ def create_razorpay_order(amount_paise: int, receipt: str) -> str:
     return created["id"]
 
 
+def refund_payment(payment_id: str, amount_paise: int) -> bool:
+    key_id, key_secret, _ = razorpay_credentials()
+    if not key_id or not key_secret:
+        return False
+    try:
+        client = razorpay.Client(auth=(key_id, key_secret))
+        client.payment.refund(payment_id, {"amount": amount_paise})
+    except Exception:
+        return False
+    return True
+
+
 def verify_payment_signature(order_id: str, payment_id: str, signature: str) -> bool:
     _, secret, _ = razorpay_credentials()
     if not secret:
@@ -234,43 +246,49 @@ def confirm_payment(db: Session, order: Order, payment_id: str, amount_paise: in
     )
     record = db.query(PaymentRecord).filter(PaymentRecord.razorpay_payment_id == payment_id).first()
     if record is not None:
-        # Earlier versions recorded late captures as ignored. Permit a replay
-        # of that same payment to reconcile the failed order exactly once.
-        if not (
-            record.order_id == order.id
-            and record.note == "ignored_in_payment_failed"
-            and order.status == "payment_failed"
-            and record.amount_paise == amount_paise == to_paise(order.total)
-        ):
-            return
+        return
 
     if amount_paise != to_paise(order.total):
-        db.add(PaymentRecord(order_id=order.id, razorpay_payment_id=payment_id,
-                             amount_paise=amount_paise, note="amount_mismatch", created_at=now))
+        mismatch = PaymentRecord(
+            order_id=order.id, razorpay_payment_id=payment_id,
+            amount_paise=amount_paise, note="amount_mismatch", created_at=now,
+        )
+        db.add(mismatch)
+        db.commit()
+        if not refund_payment(payment_id, amount_paise):
+            mismatch.note = "auto_refund_failed"
+            db.commit()
+        return
+
+    if order.status == "refund_required":
+        db.add(PaymentRecord(
+            order_id=order.id, razorpay_payment_id=payment_id,
+            amount_paise=amount_paise, note="ignored_in_refund_required", created_at=now,
+        ))
         db.commit()
         return
 
-    if order.status not in ("pending_payment", "payment_failed"):
-        db.add(PaymentRecord(order_id=order.id, razorpay_payment_id=payment_id,
-                             amount_paise=amount_paise, note=f"ignored_in_{order.status}", created_at=now))
+    if order.status != "pending_payment":
+        already_refunded = db.query(PaymentRecord).filter(
+            PaymentRecord.razorpay_payment_id == payment_id,
+            PaymentRecord.note == "auto_refunded",
+        ).first()
+        if already_refunded is not None:
+            return
+        refunded = refund_payment(payment_id, amount_paise)
+        db.add(PaymentRecord(
+            order_id=order.id, razorpay_payment_id=payment_id,
+            amount_paise=amount_paise,
+            note="auto_refunded" if refunded else "auto_refund_failed",
+            created_at=now,
+        ))
         db.commit()
         return
 
-    if record is None:
-        db.add(PaymentRecord(order_id=order.id, razorpay_payment_id=payment_id,
-                             amount_paise=amount_paise, note="captured", created_at=now))
-    else:
-        record.note = "captured"
+    db.add(PaymentRecord(order_id=order.id, razorpay_payment_id=payment_id,
+                         amount_paise=amount_paise, note="captured", created_at=now))
 
     items = db.query(OrderItem).filter(OrderItem.order_id == order.id).order_by(OrderItem.product_id).all()
-    # Failure unlinks print jobs, so their original association cannot be
-    # recovered reliably. Do not mark a print-inclusive order fulfilled when
-    # its paid print work is no longer attached.
-    if order.status == "payment_failed" and order.total > sum((i.line_total for i in items), Decimal("0.00")):
-        release_reservations(db, order.id, now)
-        order.status = "refund_required"
-        db.commit()
-        return
     products = lock_products(db, [i.product_id for i in items])
 
     # Recheck even an active hold because stock can be adjusted by an operator.
