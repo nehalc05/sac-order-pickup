@@ -2,8 +2,10 @@ import hashlib
 import hmac
 import json
 import os
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+from threading import Barrier
 
 import pytest
 from fastapi.testclient import TestClient
@@ -543,6 +545,141 @@ def test_webhook_same_captured_event_twice_is_idempotent():
         assert db.query(InventoryTransaction).filter(
             InventoryTransaction.order_id == order_id
         ).count() == 1
+
+
+def test_reservation_uses_same_ten_minute_expiry():
+    product_id = make_product(price="10.00", stock=5)
+    student, csrf = register()
+    assert add_to_cart(student, csrf, product_id, 2).status_code == 200
+    checkout = do_checkout(student, csrf)
+    assert checkout.status_code == 201
+    with TestSessionLocal() as db:
+        order = db.get(Order, checkout.json()["order"]["id"])
+        reservation = db.query(Reservation).filter(Reservation.order_id == order.id).one()
+        assert order.reserved_until - order.created_at == timedelta(minutes=10)
+        assert reservation.expires_at == order.reserved_until
+        assert services.active_reserved_qty(db, product_id, order.reserved_until - timedelta(microseconds=1)) == 2
+        assert services.active_reserved_qty(db, product_id, order.reserved_until) == 0
+
+
+@pytest.mark.parametrize("stock_available", [True, False])
+def test_failed_then_captured_reconciles_without_using_other_students_hold(stock_available):
+    product_id = make_product(price="10.00", stock=1)
+    student, csrf = register()
+    assert add_to_cart(student, csrf, product_id, 1).status_code == 200
+    checkout = do_checkout(student, csrf)
+    order_id = checkout.json()["order"]["id"]
+    rp_id = checkout.json()["payment"]["razorpay_order_id"]
+    client = TestClient(app)
+    failed = {"event": "payment.failed", "payload": {"payment": {"entity": {"order_id": rp_id}}}}
+    assert webhook(client, failed).status_code == 200
+    with TestSessionLocal() as db:
+        assert db.get(Order, order_id).status == "payment_failed"
+
+    other_order_id = None
+    if not stock_available:
+        other, other_csrf = register("other@example.com")
+        assert add_to_cart(other, other_csrf, product_id, 1).status_code == 200
+        other_order_id = do_checkout(other, other_csrf).json()["order"]["id"]
+
+    event = captured_event(rp_id, "pay_late", 1000)
+    assert webhook(client, event).status_code == 200
+    assert webhook(client, event).status_code == 200
+    with TestSessionLocal() as db:
+        order = db.get(Order, order_id)
+        assert order.status == ("paid" if stock_available else "refund_required")
+        assert (order.paid_at is not None) == stock_available
+        assert db.get(Product, product_id).stock_quantity == (0 if stock_available else 1)
+        assert db.query(InventoryTransaction).filter_by(order_id=order_id).count() == int(stock_available)
+        assert db.query(PaymentRecord).filter_by(razorpay_payment_id="pay_late").one().note == "captured"
+        assert db.query(CartItem).filter_by(user_id=order.user_id, product_id=product_id).count() == int(not stock_available)
+        if other_order_id is not None:
+            assert db.get(Order, other_order_id).status == "pending_payment"
+            assert db.query(Reservation).filter_by(order_id=other_order_id).one().released_at is None
+
+
+def test_concurrent_captured_webhooks_deduct_once():
+    product_id = make_product(price="10.00", stock=5)
+    student, csrf = register()
+    assert add_to_cart(student, csrf, product_id, 2).status_code == 200
+    checkout = do_checkout(student, csrf)
+    order_id = checkout.json()["order"]["id"]
+    rp_id = checkout.json()["payment"]["razorpay_order_id"]
+    event = captured_event(rp_id, "pay_concurrent", 2000)
+    barrier = Barrier(2)
+
+    def deliver():
+        with TestClient(app) as client:
+            barrier.wait(timeout=10)
+            return webhook(client, event).status_code
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(deliver) for _ in range(2)]
+        assert [future.result(timeout=20) for future in futures] == [200, 200]
+    with TestSessionLocal() as db:
+        assert db.get(Order, order_id).status == "paid"
+        assert db.get(Product, product_id).stock_quantity == 3
+        assert db.query(PaymentRecord).filter_by(razorpay_payment_id="pay_concurrent").count() == 1
+        assert db.query(InventoryTransaction).filter_by(order_id=order_id).count() == 1
+
+
+def test_replayed_legacy_ignored_capture_reconciles_once():
+    product_id = make_product(price="10.00", stock=5)
+    student, csrf = register()
+    assert add_to_cart(student, csrf, product_id, 2).status_code == 200
+    checkout = do_checkout(student, csrf)
+    order_id = checkout.json()["order"]["id"]
+    rp_id = checkout.json()["payment"]["razorpay_order_id"]
+    with TestSessionLocal() as db:
+        services.fail_order(db, db.get(Order, order_id), datetime.now(timezone.utc))
+        db.add(PaymentRecord(order_id=order_id, razorpay_payment_id="pay_legacy",
+                             amount_paise=2000, note="ignored_in_payment_failed"))
+        db.commit()
+    event = captured_event(rp_id, "pay_legacy", 2000)
+    client = TestClient(app)
+    assert webhook(client, event).status_code == 200
+    assert webhook(client, event).status_code == 200
+    with TestSessionLocal() as db:
+        assert db.get(Order, order_id).status == "paid"
+        assert db.get(Product, product_id).stock_quantity == 3
+        assert db.query(PaymentRecord).filter_by(razorpay_payment_id="pay_legacy").one().note == "captured"
+        assert db.query(InventoryTransaction).filter_by(order_id=order_id).count() == 1
+
+
+def test_late_capture_with_unlinked_print_work_requires_refund():
+    product_id = make_product(price="10.00", stock=5)
+    student, csrf = register()
+    create_print_job(user_id_for(), charge="16.00")
+    assert add_to_cart(student, csrf, product_id, 1).status_code == 200
+    checkout = do_checkout(student, csrf)
+    order_id = checkout.json()["order"]["id"]
+    rp_id = checkout.json()["payment"]["razorpay_order_id"]
+    client = TestClient(app)
+    failed = {"event": "payment.failed", "payload": {"payment": {"entity": {"order_id": rp_id}}}}
+    assert webhook(client, failed).status_code == 200
+    assert webhook(client, captured_event(rp_id, "pay_print_late", 2600)).status_code == 200
+    with TestSessionLocal() as db:
+        assert db.get(Order, order_id).status == "refund_required"
+        assert db.get(Product, product_id).stock_quantity == 5
+        assert db.query(InventoryTransaction).filter_by(order_id=order_id).count() == 0
+        assert db.query(PaymentRecord).filter_by(razorpay_payment_id="pay_print_late").one().note == "captured"
+
+
+def test_capture_after_stock_adjustment_does_not_make_stock_negative():
+    product_id = make_product(price="10.00", stock=2)
+    student, csrf = register()
+    assert add_to_cart(student, csrf, product_id, 2).status_code == 200
+    checkout = do_checkout(student, csrf)
+    order_id = checkout.json()["order"]["id"]
+    rp_id = checkout.json()["payment"]["razorpay_order_id"]
+    with TestSessionLocal() as db:
+        db.get(Product, product_id).stock_quantity = 1
+        db.commit()
+    assert webhook(TestClient(app), captured_event(rp_id, "pay_adjusted", 2000)).status_code == 200
+    with TestSessionLocal() as db:
+        assert db.get(Order, order_id).status == "refund_required"
+        assert db.get(Product, product_id).stock_quantity == 1
+        assert db.query(InventoryTransaction).filter_by(order_id=order_id).count() == 0
 
 
 def test_expired_hold_with_stock_free_marks_paid():

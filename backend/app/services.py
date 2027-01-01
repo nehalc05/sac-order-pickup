@@ -19,7 +19,7 @@ from app.models import (
     Reservation,
 )
 
-HOLD = timedelta(minutes=5)
+HOLD = timedelta(minutes=10)
 CENT = Decimal("0.01")
 
 
@@ -226,8 +226,23 @@ def build_checkout(db: Session, user_id: int, now: datetime) -> Order:
 
 
 def confirm_payment(db: Session, order: Order, payment_id: str, amount_paise: int, now: datetime) -> None:
-    if db.query(PaymentRecord).filter(PaymentRecord.razorpay_payment_id == payment_id).first():
-        return
+    # Serialize callbacks for this order before checking its current state or
+    # the payment record. The caller may have loaded a stale order already.
+    order = (
+        db.query(Order).filter(Order.id == order.id)
+        .populate_existing().with_for_update().one()
+    )
+    record = db.query(PaymentRecord).filter(PaymentRecord.razorpay_payment_id == payment_id).first()
+    if record is not None:
+        # Earlier versions recorded late captures as ignored. Permit a replay
+        # of that same payment to reconcile the failed order exactly once.
+        if not (
+            record.order_id == order.id
+            and record.note == "ignored_in_payment_failed"
+            and order.status == "payment_failed"
+            and record.amount_paise == amount_paise == to_paise(order.total)
+        ):
+            return
 
     if amount_paise != to_paise(order.total):
         db.add(PaymentRecord(order_id=order.id, razorpay_payment_id=payment_id,
@@ -235,28 +250,39 @@ def confirm_payment(db: Session, order: Order, payment_id: str, amount_paise: in
         db.commit()
         return
 
-    if order.status != "pending_payment":
+    if order.status not in ("pending_payment", "payment_failed"):
         db.add(PaymentRecord(order_id=order.id, razorpay_payment_id=payment_id,
                              amount_paise=amount_paise, note=f"ignored_in_{order.status}", created_at=now))
         db.commit()
         return
 
-    db.add(PaymentRecord(order_id=order.id, razorpay_payment_id=payment_id,
-                         amount_paise=amount_paise, note="captured", created_at=now))
+    if record is None:
+        db.add(PaymentRecord(order_id=order.id, razorpay_payment_id=payment_id,
+                             amount_paise=amount_paise, note="captured", created_at=now))
+    else:
+        record.note = "captured"
 
     items = db.query(OrderItem).filter(OrderItem.order_id == order.id).order_by(OrderItem.product_id).all()
+    # Failure unlinks print jobs, so their original association cannot be
+    # recovered reliably. Do not mark a print-inclusive order fulfilled when
+    # its paid print work is no longer attached.
+    if order.status == "payment_failed" and order.total > sum((i.line_total for i in items), Decimal("0.00")):
+        release_reservations(db, order.id, now)
+        order.status = "refund_required"
+        db.commit()
+        return
     products = lock_products(db, [i.product_id for i in items])
 
-    hold_active = order.reserved_until is not None and order.reserved_until > now
-    if not hold_active:
-        for item in items:
-            p = products[item.product_id]
-            free = max(0, p.stock_quantity - active_reserved_qty(db, p.id, now, exclude_order_id=order.id))
-            if free < item.quantity:
-                release_reservations(db, order.id, now)
-                order.status = "refund_required"
-                db.commit()
-                return
+    # Recheck even an active hold because stock can be adjusted by an operator.
+    # Other orders' unexpired reservations must remain available to them.
+    for item in items:
+        p = products[item.product_id]
+        free = max(0, p.stock_quantity - active_reserved_qty(db, p.id, now, exclude_order_id=order.id))
+        if free < item.quantity:
+            release_reservations(db, order.id, now)
+            order.status = "refund_required"
+            db.commit()
+            return
 
     for item in items:
         p = products[item.product_id]
@@ -274,6 +300,10 @@ def confirm_payment(db: Session, order: Order, payment_id: str, amount_paise: in
 
 
 def fail_order(db: Session, order: Order, now: datetime) -> None:
+    order = (
+        db.query(Order).filter(Order.id == order.id)
+        .populate_existing().with_for_update().one()
+    )
     if order.status != "pending_payment":
         return
     release_reservations(db, order.id, now)
