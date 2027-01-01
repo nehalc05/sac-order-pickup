@@ -1,7 +1,10 @@
 import hashlib
 import hmac
 import secrets
+import smtplib
+import ssl
 from datetime import datetime, timedelta
+from email.message import EmailMessage
 
 import httpx
 from sqlalchemy.orm import Session
@@ -18,6 +21,26 @@ BREVO_URL = "https://api.brevo.com/v3/smtp/email"
 
 class OtpSendError(Exception):
     pass
+
+
+def _smtp_send(email: str, code: str) -> None:
+    s = get_settings()
+    msg = EmailMessage()
+    msg["Subject"] = "Your SAC Order & Pickup login code"
+    msg["From"] = f"{s.mail_from_name} <{s.mail_from_email}>"
+    msg["To"] = email
+    msg.set_content(
+        f"Your login code is {code}. It expires in 10 minutes. "
+        "If you did not request it, you can ignore this email."
+    )
+    try:
+        context = ssl.create_default_context()
+        with smtplib.SMTP(s.smtp_host, s.smtp_port, timeout=15) as server:
+            server.starttls(context=context)
+            server.login(s.smtp_user, s.smtp_password)
+            server.send_message(msg)
+    except (smtplib.SMTPException, OSError) as exc:
+        raise OtpSendError("Email could not be sent.") from exc
 
 
 def is_allowed_email(email: str) -> bool:
@@ -65,6 +88,9 @@ def create_code(db: Session, email: str, now: datetime) -> str | None:
 
 
 def send_code_email(email: str, code: str) -> None:
+    if get_settings().smtp_host:
+        _smtp_send(email, code)
+        return
     s = get_settings()
     if not s.brevo_api_key or not s.mail_from_email:
         raise OtpSendError("Email sender is not configured.")

@@ -20,6 +20,10 @@ class Settings(BaseSettings):
     brevo_api_key: str = ""
     mail_from_email: str = ""
     mail_from_name: str = "SAC Order Pickup"
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_user: str = ""
+    smtp_password: str = ""
     otp_allowed_domain: str = "mail.jiit.ac.in"
     session_secret: str = ""
     database_url: str
