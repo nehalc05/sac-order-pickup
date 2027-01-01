@@ -8,6 +8,7 @@ import CounterSalePage from './pages/CounterSalePage'
 import InventoryPage from './pages/InventoryPage'
 import ChangePasswordPage from './pages/ChangePasswordPage'
 import LoginPage from './pages/LoginPage'
+import ManageProductsPage from './pages/ManageProductsPage'
 import OperatorLoginPage from './pages/OperatorLoginPage'
 import OperatorOrderPage from './pages/OperatorOrderPage'
 import OrderPage from './pages/OrderPage'
@@ -41,7 +42,7 @@ export default function App() {
           <Route index element={<QueuePage />} />
           <Route path="orders/:id" element={<OperatorOrderPage />} />
           <Route path="counter-sale" element={<CounterSalePage />} />
-          <Route path="products" element={<Placeholder title="Manage products" />} />
+          <Route path="products" element={<ManageProductsPage />} />
           <Route path="inventory" element={<InventoryPage />} />
           <Route path="sales" element={<Placeholder title="Sales" />} />
         </Route>
