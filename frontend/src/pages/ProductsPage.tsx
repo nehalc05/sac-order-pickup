@@ -4,6 +4,7 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { z } from 'zod'
 import AddToCart from '../components/AddToCart'
 import LoadState from '../components/LoadState'
+import ProductArt from '../components/ProductArt'
 import { formatPrice } from '../products/money'
 import { getProducts, type Category } from '../products/productsApi'
 import { useFetch } from '../products/useFetch'
@@ -52,7 +53,12 @@ export default function ProductsPage() {
 
   return (
     <section className="flex flex-col gap-4">
-      <h1 className="text-3xl">Products</h1>
+      <div className="card bg-brand flex flex-col items-start gap-3 p-6">
+        <p className="font-display text-4xl font-bold uppercase leading-none">Skip the queue.</p>
+        <p className="font-semibold">Order now, pick up at SAC.</p>
+        <Link to="/upload" className="btn bg-ink text-bg">Print a PDF →</Link>
+      </div>
+      <h1 className="text-2xl">Products</h1>
 
       <form role="search" onSubmit={handleSubmit((v) => update('search', v.search))} className="flex gap-2">
         <input type="search" aria-label="Search products" placeholder="Search products" className={`${field} min-w-0 flex-1`} {...register('search')} />
@@ -79,6 +85,7 @@ export default function ProductsPage() {
         <ul className="grid gap-3 sm:grid-cols-2">
           {products.data.items.map((p) => (
             <li key={p.id} className="card flex flex-col gap-2">
+              <ProductArt name={p.name} category={p.category.name} />
               <Link to={`/products/${p.id}`} className="font-display text-lg font-bold underline">{p.name}</Link>
               <p className="text-sm text-muted">{p.category.name}</p>
               <p className="text-xl font-bold">{formatPrice(p.price)}</p>
