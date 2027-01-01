@@ -1,18 +1,21 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { ApiError, requestOtp, verifyOtp } from '../api/client'
+import { ApiError, fetchMe, requestOtp, verifyOtp } from '../api/client'
+import AuthProvider from '../auth/AuthProvider'
 import StudentEntry from './StudentEntry'
 
 vi.mock('../api/client', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../api/client')>()
   return {
     ...actual,
+    fetchMe: vi.fn(),
     requestOtp: vi.fn(),
     verifyOtp: vi.fn(),
   }
 })
 
+const fetchMeMock = vi.mocked(fetchMe)
 const requestOtpMock = vi.mocked(requestOtp)
 const verifyOtpMock = vi.mocked(verifyOtp)
 const EMAIL = '2021ucs1234@mail.jiit.ac.in'
@@ -20,16 +23,19 @@ const EMAIL = '2021ucs1234@mail.jiit.ac.in'
 function openEntry(mode: 'login' | 'register') {
   return render(
     <MemoryRouter initialEntries={[`/${mode}`]}>
-      <Routes>
-        <Route path={`/${mode}`} element={<StudentEntry mode={mode} />} />
-        <Route path="/" element={<div>Products</div>} />
-      </Routes>
+      <AuthProvider>
+        <Routes>
+          <Route path={`/${mode}`} element={<StudentEntry mode={mode} />} />
+          <Route path="/" element={<div>Products</div>} />
+        </Routes>
+      </AuthProvider>
     </MemoryRouter>,
   )
 }
 
 beforeEach(() => {
   vi.clearAllMocks()
+  fetchMeMock.mockRejectedValue(new ApiError('NOT_AUTHENTICATED', 'Not logged in.'))
 })
 
 describe('StudentEntry', () => {

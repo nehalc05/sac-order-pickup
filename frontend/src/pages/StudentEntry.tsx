@@ -1,11 +1,15 @@
 import { useState } from 'react'
 import type { FormEvent } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
-import { requestOtp, toApiError, verifyOtp } from '../api/client'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
+import { requestOtp, toApiError } from '../api/client'
 import type { ApiError } from '../api/client'
+import ApiErrorNotice from '../components/ApiErrorNotice'
+import { useAuth } from '../auth/useAuth'
 
 export default function StudentEntry({ mode }: { mode: 'login' | 'register' }) {
   const navigate = useNavigate()
+  const location = useLocation()
+  const { studentLogin } = useAuth()
   const [email, setEmail] = useState('')
   const [code, setCode] = useState('')
   const [step, setStep] = useState<'email' | 'code'>('email')
@@ -32,8 +36,9 @@ export default function StudentEntry({ mode }: { mode: 'login' | 'register' }) {
     setError(null)
     setBusy(true)
     try {
-      await verifyOtp(email.trim(), code.trim())
-      navigate('/', { replace: true })
+      await studentLogin(email.trim(), code.trim())
+      const from = (location.state as { from?: string } | null)?.from
+      navigate(from && from !== '/login' && from !== '/register' ? from : '/', { replace: true })
     } catch (caught) {
       setError(toApiError(caught))
     } finally {
@@ -96,21 +101,11 @@ export default function StudentEntry({ mode }: { mode: 'login' | 'register' }) {
             </button>
           </form>
         )}
-        {error && (
-          <div role="alert" className="flex flex-col gap-1">
-            <p>{error.message}</p>
-            {error.code === 'VALIDATION_ERROR' && error.details.length > 0 && (
-              <ul>
-                {error.details.map((detail) => (
-                  <li key={`${detail.field}:${detail.message}`}>{detail.message}</li>
-                ))}
-              </ul>
-            )}
-          </div>
-        )}
+        <ApiErrorNotice error={error} />
         <Link className="btn" to={mode === 'login' ? '/register' : '/login'}>
           {mode === 'login' ? 'Create account' : 'Already have an account? Log in'}
         </Link>
+        <Link to="/welcome" className="text-sm underline">Back to role selection</Link>
       </div>
     </section>
   )
