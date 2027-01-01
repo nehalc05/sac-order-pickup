@@ -37,6 +37,7 @@ export default function CartPage() {
         <div className="card bg-soft flex flex-col items-start gap-3">
           <p>Your cart is empty.</p>
           <Link to="/" className="btn-primary">Browse products</Link>
+          <Link to="/checkout" className="btn underline">Pay for print jobs</Link>
         </div>
       )
     }
@@ -71,6 +72,7 @@ export default function CartPage() {
           </p>
           <p className="text-sm">Print jobs are added at checkout.</p>
         </div>
+        <Link to="/checkout" className="btn-primary">Go to checkout</Link>
       </>
     )
   }
