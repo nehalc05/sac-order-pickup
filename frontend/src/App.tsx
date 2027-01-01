@@ -16,6 +16,7 @@ import Placeholder from './pages/Placeholder'
 import ProductPage from './pages/ProductPage'
 import ProductsPage from './pages/ProductsPage'
 import QueuePage from './pages/QueuePage'
+import SalesPage from './pages/SalesPage'
 import UploadPage from './pages/UploadPage'
 
 export default function App() {
@@ -44,7 +45,7 @@ export default function App() {
           <Route path="counter-sale" element={<CounterSalePage />} />
           <Route path="products" element={<ManageProductsPage />} />
           <Route path="inventory" element={<InventoryPage />} />
-          <Route path="sales" element={<Placeholder title="Sales" />} />
+          <Route path="sales" element={<SalesPage />} />
         </Route>
       </Route>
     </Routes>
