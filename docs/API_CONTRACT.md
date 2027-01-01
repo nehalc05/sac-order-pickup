@@ -454,6 +454,7 @@ A reservation holds a quantity of one product for one order for 10 minutes.
 - A print job linked to an order in state `pending_payment` or `paid` cannot be deleted. Deleting it returns `409 CONFLICT`.
 - The cart is emptied only when the order becomes `paid`. A failed, cancelled, or expired order leaves the cart unchanged.
 - Payment is confirmed only by a valid Razorpay signature, checked on the backend. A success callback in the browser is never proof of payment.
+- A `payment.captured` event for an order that is not `pending_payment` is never used to change the order. The backend refunds it in full through Razorpay's refund API, and records the refund. This applies to `payment_failed`, `cancelled`, `paid`, `preparing`, `ready`, and `collected`. A capture for an order in `refund_required` is not refunded automatically; it is recorded for the operator.
 
 ### Order states
 
@@ -464,8 +465,6 @@ Allowed transitions:
 - `pending_payment` to `payment_failed`: a `payment.failed` webhook for this order.
 - `pending_payment` to `cancelled`: a newer checkout by the same student.
 - `pending_payment` to `refund_required`: a payment confirmation arrives when at least one product no longer has enough available stock, including after the hold expired. Nothing is deducted. An operator resolves it.
-- `payment_failed` to `paid`: a late `payment.captured` webhook with a matching amount arrives when enough stock is still available and no print jobs were unlinked when the order failed.
-- `payment_failed` to `refund_required`: a late `payment.captured` webhook with a matching amount arrives for a failed order when at least one product no longer has enough stock, or when print jobs were unlinked when the order failed. Nothing is deducted. An operator resolves it.
 - `paid` to `preparing` to `ready` to `collected`: operator transitions, specified in section 6 when it is written.
 
 Any other transition is rejected with `409 CONFLICT`.
@@ -538,7 +537,7 @@ Success: `200 OK`
 
 - If the order is already `paid`, return `200 OK` with the same body. Nothing changes a second time.
 - A valid signature confirms payment through the same path as the webhook, including the expired-hold and late-capture rules, so whichever arrives first wins and the other changes nothing.
-- If stock is no longer available, or if the order was `payment_failed` and its print jobs were unlinked, the order moves to `refund_required` instead of `paid`. The response reports that status.
+- If the hold has expired, the verification may still succeed, but the order moves to `paid` only if the stock is still available. Otherwise it moves to `refund_required`, and the response reports that status.
 
 Errors:
 - `400 BAD_REQUEST` with `"Payment could not be verified."` for a wrong signature. The order is not changed.
@@ -555,11 +554,27 @@ The header `X-Razorpay-Signature` must equal the HMAC-SHA256 of the raw request 
 - Valid signature: always return `200 OK`, including for events that are ignored, so Razorpay does not retry endlessly.
 
 Handled events:
-- `payment.captured`: find the order by `razorpay_order_id`. If the captured amount does not equal the order's total, do not mark the order paid. Record the event for the operator to review. Otherwise, apply the same rules as verification, including the expired-hold rule. For a late capture of a `payment_failed` order, move it to `paid` only if enough stock is still available and no print jobs were unlinked when it failed; otherwise move it to `refund_required` and deduct nothing.
+- `payment.captured`: find the order by `razorpay_order_id`. Apply these rules in order:
+  1. If the captured amount does not equal the order's total, do not change the order. Record the event with note `amount_mismatch`, and refund the payment in full.
+  2. If the order is `pending_payment` and its hold has not expired, mark it `paid` as in verification.
+  3. If the order is `pending_payment` and its hold has expired, mark it `paid` only if stock is still free for every item. Otherwise set it to `refund_required`, release its reservations, and do not refund.
+  4. If the order is `refund_required`, record the event and do not refund. The operator resolves it.
+  5. In every other state (`payment_failed`, `cancelled`, `paid`, `preparing`, `ready`, `collected`), do not change the order. Refund the payment in full.
 - `payment.failed`: if the order is `pending_payment`, move it to `payment_failed` and release its reservations.
 - Any other event: acknowledge with `200 OK` and do nothing.
 
 Idempotency: each Razorpay payment ID is stored once. A repeated event for a payment that is already recorded changes nothing.
+
+### Automatic refunds
+
+A refund is a call to Razorpay's refund API for the full captured amount of one payment. Each automatic refund writes a payment record with:
+- `razorpay_payment_id` of the captured payment.
+- `note`: `auto_refunded`, or `auto_refund_failed` if Razorpay rejects the refund.
+- `amount_paise`: the captured amount.
+
+A refund that fails does not change the order. It is retried by the next webhook for the same payment, or by the operator from the payments list. Each payment is refunded at most once: a repeated webhook for a payment already marked `auto_refunded` does nothing.
+
+Refunds are created without the instant option, so the standard settlement timing applies.
 
 ### Stock deduction on payment
 
@@ -568,8 +583,6 @@ When an order becomes `paid`, inside one database transaction:
 2. Check that enough stock is available for every item, excluding this order's own reservation and counting other unexpired reservations, even if this order's hold is still active. If any item does not have enough, deduct nothing, release this order's reservations, and set the status to `refund_required`.
 3. If stock is available, deduct each item's quantity from `stock_quantity` and release this order's reservations.
 4. Record an inventory transaction for each product with the order ID, empty the student's cart, and set the status to `paid`.
-
-For a late capture of a `payment_failed` order, the order moves to `refund_required` with no deduction if any item no longer has enough stock or if the order's print jobs were unlinked when it failed.
 
 ### GET /api/orders/current
 
