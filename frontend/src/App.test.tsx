@@ -54,31 +54,36 @@ beforeEach(() => {
   vi.mocked(authApi.getMe).mockRejectedValue(apiError(401, 'NOT_AUTHENTICATED', 'Not logged in.'))
 })
 
-describe('login and register', () => {
-  it('validates the register form before calling the API', async () => {
-    open('/register')
-    press('Create account')
-    expect(await screen.findByText('Enter at least 2 characters.')).toBeInTheDocument()
-    expect(screen.getByText('Use at least 8 characters.')).toBeInTheDocument()
-    expect(authApi.register).not.toHaveBeenCalled()
-  })
-
-  it('validates the login form', async () => {
+describe('login', () => {
+  it('only accepts college emails', async () => {
     open('/login')
-    press('Log in')
-    expect(await screen.findByText('Enter your password.')).toBeInTheDocument()
-    expect(authApi.login).not.toHaveBeenCalled()
+    type('College email', 'someone@example.com')
+    press('Send code')
+    expect(await screen.findByText('Use your @mail.jiit.ac.in email.')).toBeInTheDocument()
+    expect(authApi.requestOtp).not.toHaveBeenCalled()
   })
 
-  it('shows a duplicate email next to the email field', async () => {
-    vi.mocked(authApi.register).mockRejectedValue(apiError(409, 'CONFLICT', 'That email is already registered.'))
-    open('/register')
-    type('Full name', 'Test User')
-    type('Email', 'test@example.com')
-    type('Password', 'password123')
-    press('Create account')
-    expect(await screen.findByText('That email is already registered.')).toBeInTheDocument()
-    expect(screen.getByLabelText('Email')).toHaveAttribute('aria-invalid', 'true')
+  it('logs a student in with a code', async () => {
+    vi.mocked(authApi.verifyOtp).mockResolvedValue(session('student'))
+    open('/login')
+    type('College email', 'Test@mail.jiit.ac.in')
+    press('Send code')
+    await screen.findByLabelText('Code')
+    type('Code', '123456')
+    press('Log in')
+    expect(await screen.findByRole('heading', { name: 'Products' })).toBeInTheDocument()
+    expect(authApi.verifyOtp).toHaveBeenCalledWith({ email: 'test@mail.jiit.ac.in', code: '123456' })
+  })
+
+  it('shows the server message for a wrong code', async () => {
+    vi.mocked(authApi.verifyOtp).mockRejectedValue(apiError(401, 'NOT_AUTHENTICATED', 'Invalid or expired code.'))
+    open('/login')
+    type('College email', 'test@mail.jiit.ac.in')
+    press('Send code')
+    await screen.findByLabelText('Code')
+    type('Code', '000000')
+    press('Log in')
+    expect(await screen.findByRole('alert')).toHaveTextContent('Invalid or expired code.')
   })
 })
 
@@ -92,6 +97,12 @@ describe('route protection', () => {
     vi.mocked(authApi.getMe).mockResolvedValue(session('student'))
     open('/operator/sales')
     expect(await screen.findByText('Your account can’t open this page.')).toBeInTheDocument()
+  })
+
+  it('makes a new operator change their password first', async () => {
+    vi.mocked(authApi.getMe).mockResolvedValue({ ...session('operator'), must_change_password: true })
+    open('/operator/sales')
+    expect(await screen.findByRole('heading', { name: 'Change password' })).toBeInTheDocument()
   })
 
   it('lets an operator in', async () => {

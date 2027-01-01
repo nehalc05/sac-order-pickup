@@ -3,11 +3,12 @@ import RequireRole from './auth/RequireRole'
 import OperatorLayout from './layouts/OperatorLayout'
 import StudentLayout from './layouts/StudentLayout'
 import CartPage from './pages/CartPage'
+import ChangePasswordPage from './pages/ChangePasswordPage'
 import LoginPage from './pages/LoginPage'
+import OperatorLoginPage from './pages/OperatorLoginPage'
 import Placeholder from './pages/Placeholder'
 import ProductPage from './pages/ProductPage'
 import ProductsPage from './pages/ProductsPage'
-import RegisterPage from './pages/RegisterPage'
 
 export default function App() {
   return (
@@ -21,12 +22,12 @@ export default function App() {
           <Route path="orders/:id" element={<Placeholder title="Order status" />} />
         </Route>
         <Route path="login" element={<LoginPage />} />
-        <Route path="register" element={<RegisterPage />} />
         <Route path="*" element={<Placeholder title="Page not found" />} />
       </Route>
 
-      <Route path="operator/login" element={<main className="p-4"><LoginPage operator /></main>} />
+      <Route path="operator/login" element={<main className="p-4"><OperatorLoginPage /></main>} />
       <Route element={<RequireRole role="operator" />}>
+        <Route path="operator/change-password" element={<main className="p-4"><ChangePasswordPage /></main>} />
         <Route path="operator" element={<OperatorLayout />}>
           <Route index element={<Placeholder title="Order queue" />} />
           <Route path="orders/:id" element={<Placeholder title="Order details" />} />

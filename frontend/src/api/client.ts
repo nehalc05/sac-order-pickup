@@ -25,8 +25,9 @@ api.interceptors.request.use((config) => {
 })
 
 api.interceptors.response.use(undefined, (error: AxiosError) => {
-  // A 401 from login means wrong password, not an expired session
-  if (error.response?.status === 401 && error.config?.url !== '/auth/login') onExpired()
+  // On these, 401 means a wrong code or password, not an expired session
+  const wrongSecret = ['/auth/login', '/auth/otp/verify', '/auth/change-password']
+  if (error.response?.status === 401 && !wrongSecret.includes(error.config?.url ?? '')) onExpired()
   return Promise.reject(error)
 })
 

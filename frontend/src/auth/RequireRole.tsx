@@ -3,7 +3,7 @@ import type { User } from './authApi'
 import { useAuth } from './context'
 
 export default function RequireRole({ role }: { role: User['role'] }) {
-  const { user, status, retry } = useAuth()
+  const { user, status, retry, mustChangePassword } = useAuth()
   const location = useLocation()
 
   if (status === 'loading') return <p className="p-4">Checking your login…</p>
@@ -29,6 +29,10 @@ export default function RequireRole({ role }: { role: User['role'] }) {
         <Link to="/" className="btn-primary">Go to the shop</Link>
       </div>
     )
+  }
+
+  if (role === 'operator' && mustChangePassword && location.pathname !== '/operator/change-password') {
+    return <Navigate to="/operator/change-password" replace />
   }
 
   return <Outlet />

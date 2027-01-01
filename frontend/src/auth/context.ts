@@ -1,11 +1,13 @@
 import { createContext, useContext } from 'react'
-import type { LoginInput, RegisterInput, User } from './authApi'
+import type { LoginInput, OtpInput, PasswordInput, User } from './authApi'
 
 export type Auth = {
   user: User | null
   status: 'loading' | 'ready' | 'error'
   login: (input: LoginInput) => Promise<User>
-  register: (input: RegisterInput) => Promise<User>
+  verifyOtp: (input: OtpInput) => Promise<User>
+  mustChangePassword: boolean
+  changePassword: (input: PasswordInput) => Promise<void>
   logout: () => Promise<void>
   retry: () => void
 }
