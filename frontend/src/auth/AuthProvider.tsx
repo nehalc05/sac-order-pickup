@@ -7,10 +7,12 @@ export default function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<authApi.User | null>(null)
   const [status, setStatus] = useState<Auth['status']>('loading')
   const [attempt, setAttempt] = useState(0)
+  const [mustChangePassword, setMustChange] = useState(false)
 
   function start(session: authApi.Session) {
     setCsrfToken(session.csrf_token)
     setUser(session.user)
+    setMustChange(session.must_change_password ?? false)
     setStatus('ready')
     return session.user
   }
@@ -18,6 +20,7 @@ export default function AuthProvider({ children }: { children: ReactNode }) {
   function end() {
     setCsrfToken(null)
     setUser(null)
+    setMustChange(false)
   }
 
   useEffect(() => {
@@ -39,8 +42,18 @@ export default function AuthProvider({ children }: { children: ReactNode }) {
   const auth: Auth = {
     user,
     status,
-    login: async (input) => start(await authApi.login(input)),
-    register: async (input) => start(await authApi.register(input)),
+    mustChangePassword,
+    login: async (input) => {
+      const session = await authApi.login(input)
+      setCsrfToken(session.csrf_token)
+      // only /auth/me says whether the operator must change their password
+      return start(await authApi.getMe())
+    },
+    verifyOtp: async (input) => start(await authApi.verifyOtp(input)),
+    changePassword: async (input) => {
+      await authApi.changePassword(input)
+      setMustChange(false)
+    },
     logout: async () => {
       await authApi.logout()
       end()
