@@ -6,6 +6,7 @@ import { readError } from '../api/client'
 import Field from '../components/Field'
 import { toPaise } from '../products/money'
 import type { Category } from '../products/productsApi'
+import { adjustStock } from './stockApi'
 import { createProduct, updateProduct, type AdminProduct, type ProductInput } from './productAdminApi'
 
 const schema = z.object({
@@ -18,6 +19,8 @@ const schema = z.object({
     .regex(/^\d{1,5}(\.\d{1,2})?$/, 'Enter a price, such as 55 or 55.50.')
     .refine((v) => toPaise(v) > 0, 'The price must be more than zero.'),
   is_active: z.boolean(),
+  // only asked for a new product
+  stock: z.string().trim().regex(/^\d{0,4}$/, 'Enter a whole number up to 9999, or leave it empty.'),
 })
 
 const twoDecimals = (price: string) => (toPaise(price) / 100).toFixed(2)
@@ -44,16 +47,28 @@ export default function ProductForm({ categories, product, description, onDone }
       category_id: product ? String(product.category.id) : '',
       price: product?.price ?? '',
       is_active: product?.is_active ?? true,
+      stock: '',
     },
   })
 
-  const onSubmit = handleSubmit(async (values) => {
+  const onSubmit = handleSubmit(async ({ stock, ...values }) => {
     const input: ProductInput = { ...values, category_id: Number(values.category_id), price: twoDecimals(values.price) }
     try {
       const before = original.product
       if (!before) {
         const created = await createProduct(input)
-        onDone(`Added ${created.name}. It has no stock yet; add it in Inventory.`)
+        if (Number(stock) === 0) {
+          onDone(`Added ${created.name}. It has no stock yet; add it in Inventory.`)
+          return
+        }
+        // The contract only changes stock through a restock record
+        try {
+          await adjustStock({ product_id: created.id, change: Number(stock), reason: 'restock' })
+          onDone(`Added ${created.name} with stock ${Number(stock)}.`)
+        } catch (e) {
+          // the product exists now, so don't let the form add it twice
+          onDone(`Added ${created.name}, but its stock wasn’t saved. ${readError(e).message} Check it in Inventory.`)
+        }
         return
       }
       const changes: Partial<ProductInput> = {}
@@ -96,6 +111,9 @@ export default function ProductForm({ categories, product, description, onDone }
       </label>
       {errors.category_id && <p className="text-sm text-danger">{errors.category_id.message}</p>}
       <Field id={`price-${id}`} label="Price in rupees" inputMode="decimal" error={errors.price?.message} {...register('price')} />
+      {!product && (
+        <Field id="stock-new" label="Starting stock (optional)" inputMode="numeric" error={errors.stock?.message} {...register('stock')} />
+      )}
       <label className="flex flex-col gap-1 font-semibold">
         Description (optional)
         <textarea rows={3} className={`py-2 ${box}`} {...register('description')} />

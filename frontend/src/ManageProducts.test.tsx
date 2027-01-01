@@ -66,6 +66,36 @@ describe('product management', () => {
     })
   })
 
+  it('records starting stock as a restock', async () => {
+    vi.mocked(adminApi.createProduct).mockResolvedValue({ ...notebook, id: 13, name: 'Eraser' })
+    open()
+    await screen.findByText('A4 Notebook')
+    fireEvent.click(screen.getByRole('button', { name: 'New product' }))
+    type('Name', 'Eraser')
+    type('Category', '3')
+    type('Price in rupees', '5')
+    type('Starting stock (optional)', '20')
+    fireEvent.click(screen.getByRole('button', { name: 'Add product' }))
+    expect(await screen.findByText('Added Eraser with stock 20.')).toBeInTheDocument()
+    expect(stockApi.adjustStock).toHaveBeenCalledWith({ product_id: 13, change: 20, reason: 'restock' })
+  })
+
+  it('does not add the product twice when saving stock fails', async () => {
+    vi.mocked(adminApi.createProduct).mockResolvedValue({ ...notebook, id: 13, name: 'Eraser' })
+    vi.mocked(stockApi.adjustStock).mockRejectedValue(new Error('offline'))
+    open()
+    await screen.findByText('A4 Notebook')
+    fireEvent.click(screen.getByRole('button', { name: 'New product' }))
+    type('Name', 'Eraser')
+    type('Category', '3')
+    type('Price in rupees', '5')
+    type('Starting stock (optional)', '20')
+    fireEvent.click(screen.getByRole('button', { name: 'Add product' }))
+    expect(await screen.findByText(/its stock wasn’t saved/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Add product' })).not.toBeInTheDocument()
+    expect(adminApi.createProduct).toHaveBeenCalledTimes(1)
+  })
+
   it('takes a product off sale', async () => {
     vi.mocked(adminApi.updateProduct).mockResolvedValue({ ...notebook, is_active: false })
     open()

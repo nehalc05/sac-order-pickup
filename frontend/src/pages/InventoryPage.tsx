@@ -56,6 +56,8 @@ export default function InventoryPage() {
   const stock = usePolled('inventory', getInventory)
   const [editing, setEditing] = useState<number>()
   const [lowOnly, setLowOnly] = useState(false)
+  const [notice, setNotice] = useState('')
+  const shown = stock.data?.items.filter((i) => !lowOnly || i.low_stock) ?? []
 
   return (
     <section className="flex flex-col gap-4">
@@ -70,8 +72,12 @@ export default function InventoryPage() {
             <input type="checkbox" checked={lowOnly} onChange={(e) => setLowOnly(e.target.checked)} />
             Show low stock only
           </label>
+          {notice && <p role="status">{notice}</p>}
+          {shown.length === 0 && (
+            <p className="text-muted">{lowOnly ? 'Nothing is low on stock.' : 'No products on sale yet. Add one in Products.'}</p>
+          )}
           <ul className="grid items-start gap-3 lg:grid-cols-2">
-            {stock.data.items.filter((i) => !lowOnly || i.low_stock).map((item) => (
+            {shown.map((item) => (
               <li key={item.product_id} className="card flex flex-col gap-2">
                 <div className="flex items-center justify-between gap-3">
                   <span>
@@ -79,12 +85,12 @@ export default function InventoryPage() {
                     <span className="block">Stock: {item.stock_quantity}</span>
                     {item.low_stock && <span className="block font-semibold text-danger">Low stock</span>}
                   </span>
-                  <button type="button" className="btn border border-line" aria-expanded={editing === item.product_id} onClick={() => setEditing(editing === item.product_id ? undefined : item.product_id)} aria-label={`Adjust ${item.name}`}>
+                  <button type="button" className="btn border border-line" aria-expanded={editing === item.product_id} onClick={() => { setNotice(''); setEditing(editing === item.product_id ? undefined : item.product_id) }} aria-label={`Adjust ${item.name}`}>
                     {editing === item.product_id ? 'Close' : 'Adjust'}
                   </button>
                 </div>
                 {editing === item.product_id && (
-                  <AdjustForm item={item} onDone={() => { setEditing(undefined); stock.refresh() }} />
+                  <AdjustForm item={item} onDone={() => { setEditing(undefined); setNotice(`Stock saved for ${item.name}.`); stock.refresh() }} />
                 )}
               </li>
             ))}
